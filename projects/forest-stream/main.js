@@ -220,7 +220,7 @@ function stream() {
 
 // ------------------------------------------------ walker
 const P = { x: +(Q.get('x') ?? 0), y: 0, z: 0, vx: 0, vy: 0, yaw: +(Q.get('yaw') ?? -21), pitch: +(Q.get('pitch') ?? -9), eye: 0, fov: 85, tfov: 85, stride: 0, air: false, vz: 0, jump: -1, dip: 0, dv: 0 };
-const store = JSON.parse(localStorage.getItem('forest-stream') || '{}'), set = { sens: store.sens ?? 1, vol: store.vol ?? .7, inv: store.inv ?? true };
+const store = JSON.parse(localStorage.getItem('forest-stream') || '{}'), set = { sens: store.sensV2 ?? .5, vol: store.vol ?? .7, inv: store.inv ?? true };
 const floorZ = (x, y) => height(x, y), EYE = 139;
 P.y = Q.has('y') ? +Q.get('y') : P.x ? center(P.x) : 0; P.z = floorZ(P.x, P.y); P.eye = P.z + EYE;
 const keys = new Set(); let menu = false, locked = false, started = false;
@@ -232,12 +232,13 @@ addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', ()
 document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) { keys.clear(); if (started && !menu) toggleMenu(true); } }); // Esc frees the mouse without a key event
 const lock = again => { try { canvas.requestPointerLock()?.catch?.(() => { if (!again) setTimeout(() => menu || lock(true), 1300); }); } catch { } }; // browsers refuse for about a second after Esc
 canvas.addEventListener('click', () => { if (started && !menu) { audio(); lock(); } });
-document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .13 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
+document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .026 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
 let wheelAcc = 0; addEventListener('wheel', e => { e.preventDefault(); if (menu || !started) return; wheelAcc += e.deltaMode ? e.deltaY * 33 : e.deltaY; while (Math.abs(wheelAcc) >= 50) { const s = Math.sign(wheelAcc); P.tfov = clamp(P.tfov + 5 * s, 30, 105); wheelAcc = Math.abs(wheelAcc) >= 100 ? wheelAcc - 100 * s : 0; } }, { passive: false });
 
+const sensitivity = $('[data-k=sens] input');
 const rows = [...document.querySelectorAll('.row')]; let sel = 0;
-const save = () => localStorage.setItem('forest-stream', JSON.stringify(set));
-const slide = { sens: u => set.sens = clamp(+(3 * u).toFixed(2), .1, 3), vol: u => set.vol = clamp(+u.toFixed(2), 0, 1) }; // 0..1 along the field
+const save = () => localStorage.setItem('forest-stream', JSON.stringify({ sensV2: set.sens, vol: set.vol, inv: set.inv }));
+const slide = { sens: u => set.sens = clamp(+u.toFixed(2), 0, 1), vol: u => set.vol = clamp(+u.toFixed(2), 0, 1) }; // 0..1 along the field
 const act = {
   resume() { toggleMenu(false); audio(); },
   exit() { save(); if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back(); else location.href = '../../'; }, // back() keeps the place on the page they came from
@@ -245,18 +246,49 @@ const act = {
 };
 function draw() {
   rows.forEach((r, i) => { const k = r.dataset.k; r.classList.toggle('on', i === sel); if (k === 'inv') r.setAttribute('aria-checked', set.inv); if (!slide[k]) return;
-    const p = Math.round(set[k] * 100); r.querySelector('b').textContent = p + '%'; r.querySelector('i').style.width = p / (k === 'sens' ? 3 : 1) + '%'; r.setAttribute('aria-valuenow', p); });
+    const p = Math.round(set[k] * 100);
+    r.querySelector('i').style.width = p + '%';
+    if (k === 'sens') { if (document.activeElement !== sensitivity) sensitivity.value = p; }
+    else { r.querySelector('b').textContent = p + '%'; r.setAttribute('aria-valuenow', p); } });
   if (gain) gain.gain.value = set.vol;
 }
 function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { sel = 0; document.exitPointerLock(); keys.clear(); draw(); } else { save(); lock(); } }
 function menuKey(e) {
-  const k = rows[sel].dataset.k, nudge = d => slide[k]?.(k === 'sens' ? (set.sens + d) / 3 : set.vol + d);
+  const k = rows[sel].dataset.k, nudge = d => slide[k]?.(set[k] + d);
   const f = { ArrowUp: () => sel = (sel + rows.length - 1) % rows.length, ArrowDown: () => sel = (sel + 1) % rows.length, ArrowRight: () => nudge(.05), ArrowLeft: () => nudge(-.05), Enter: () => act[k]?.() }[e.code]; if (f) { e.preventDefault(); f(); draw(); }
 }
+sensitivity.addEventListener('blur', () => {
+  if (/^\d+$/.test(sensitivity.value)) slide.sens(Number(sensitivity.value) / 100);
+  sensitivity.value = Math.round(set.sens * 100);
+  draw(); save();
+});
+sensitivity.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape') sensitivity.value = '';
+  if (['Enter', 'Escape', 'Tab'].includes(e.key)) { e.preventDefault(); sensitivity.blur(); }
+});
 rows.forEach((r, i) => {
   const k = r.dataset.k, f = e => { const q = r.querySelector('u').getBoundingClientRect(); slide[k](clamp((e.clientX - q.left) / q.width, 0, 1)); draw(); };
   r.addEventListener('pointerenter', () => { sel = i; draw(); });
-  if (slide[k]) { r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); f(e); }); r.addEventListener('pointermove', e => { if (e.buttons & 1) f(e); }); }
+  if (k === 'sens') {
+    let start, dragging;
+    r.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); sensitivity.blur();
+      start = e.clientX; dragging = false; r.setPointerCapture(e.pointerId);
+    });
+    r.addEventListener('pointermove', e => {
+      if (!r.hasPointerCapture(e.pointerId) || !(e.buttons & 1)) return;
+      if (Math.abs(e.clientX - start) > 3) dragging = true;
+      if (dragging) f(e);
+    });
+    r.addEventListener('pointerup', e => {
+      if (!r.hasPointerCapture(e.pointerId)) return;
+      if (dragging) save();
+      else { sensitivity.focus(); sensitivity.select(); }
+    });
+  }
+  else if (slide[k]) { r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); f(e); }); r.addEventListener('pointermove', e => { if (e.buttons & 1) f(e); }); }
   else r.addEventListener('click', () => { act[k](); draw(); });
 });
 
