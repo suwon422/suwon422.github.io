@@ -1,3 +1,4 @@
+import { compactGeometry, touchControls } from '../forest-mobile.js';
 import * as W from './shaders.js';
 import { center, Ground, deck, Rng, SEAM, SPAN, between, qmul, rotator } from './forest.js';
 
@@ -10,8 +11,9 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 // ------------------------------------------------ device
 if (!navigator.gpu) fail('이 브라우저는 WebGPU를 지원하지 않습니다. 최신 Chrome 또는 Edge로 열어주세요.');
 const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) || fail('WebGPU 그래픽 장치를 찾지 못했습니다. 브라우저의 하드웨어 가속을 켜주세요.');
-if (!adapter.features.has('texture-compression-bc')) fail('이 그래픽 장치는 BC 텍스처 압축을 지원하지 않습니다. 데스크톱 GPU가 필요합니다.');
-const lim = adapter.limits, feats = ['texture-compression-bc']; if (adapter.features.has('timestamp-query')) feats.push('timestamp-query');
+const touch = matchMedia('(pointer: coarse)').matches;
+const mobile = touch || !adapter.features.has('texture-compression-bc');
+const lim = adapter.limits, feats = mobile ? [] : ['texture-compression-bc']; if (adapter.features.has('timestamp-query')) feats.push('timestamp-query');
 const dev = await adapter.requestDevice({ requiredFeatures: feats, requiredLimits: { maxBufferSize: Math.min(lim.maxBufferSize, 2 ** 30), maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 2 ** 30) } });
 const errors = []; dev.onuncapturederror = e => { if (errors.length < 20) { errors.push(e.error.message); console.error(e.error.message); } };
 dev.lost.then(i => { if (i.reason !== 'destroyed') fail('그래픽 장치 연결이 끊겼습니다. 새로고침해 주세요. (' + i.message + ')'); });
@@ -33,7 +35,7 @@ async function bin(url, late) { // late: arrives while the scene is running, so 
 const js = async u => (await fetch('data/' + u)).json();
 // everything the first picture needs; scene list and ground come first so planting and shaders run during the big downloads
 const dl = { geo: pack ? bin('geo.json').then(b => JSON.parse(new TextDecoder().decode(b))) : js('geo.json'), ground: bin('ground.bin') }, lead = Promise.all([dl.geo, dl.ground]);
-dl.g0 = lead.then(() => pack ? bin('geo.0') : Promise.all([bin('geo.vb'), bin('geo.ib')])); dl.base = pack && lead.then(() => bin('tex/base.bin'));
+dl.g0 = lead.then(() => pack ? bin('geo.0') : Promise.all([bin('geo.vb'), bin('geo.ib')])); dl.base = pack && lead.then(() => bin(mobile ? 'tex/mobile.bin' : 'tex/base.bin'));
 const [geo, mats] = await Promise.all([dl.geo, js('materials.json')]);
 const usedMats = new Set([...geo.chunks.map(c => c.mat), ...geo.groups.map(g => g.mat), ...geo.logs.map(l => l.mat), ...Object.values(geo.slots), 'M_LoamMoss', 'M_RootSoil', 'M_Moss', 'M_Sorrel', 'M_MossTurn', 'M_FernTurn', 'M_GrassTurn', 'M_LeafTurn']);
 
@@ -116,8 +118,10 @@ let gRaw = await dl.ground; if (pack) { const o = new Uint8Array(pack.ground); m
 const ground = new Ground(geo, gRaw), worker = new Worker('./worker.js', { type: 'module' }); worker.postMessage({ geo, ground: gRaw });
 const need = [], early = [], mid0 = Math.floor((+(Q.get('x') ?? 0) - SEAM) / SPAN); for (let i = -6; i <= 6; i++) need.push(mid0 + i);
 let wake = null; worker.onmessage = ({ data }) => { early.push(data); wake?.(); }; for (const index of need) worker.postMessage({ index });
-const g0 = await dl.g0, VB = pack ? buf(pack.vb, BU.VERTEX | BU.COPY_DST) : upload(g0[0], BU.VERTEX), IB = pack ? buf(pack.ib, BU.INDEX | BU.COPY_DST) : upload(g0[1], BU.INDEX);
+const g0 = await dl.g0;
 const parts = [...Object.values(geo.meshes), ...geo.chunks].map(m => ({ m, n: 0, lod: m.lod, s: null })); if (pack) for (const q of parts) q.lod = [];
+if (mobile && pack) compactGeometry(pack, parts, g0);
+const VB = pack ? buf(pack.vb, BU.VERTEX | BU.COPY_DST) : upload(g0[0], BU.VERTEX), IB = pack ? buf(pack.ib, BU.INDEX | BU.COPY_DST) : upload(g0[1], BU.INDEX);
 function* putGeo(b) { // pieces of [part, level, new vertices, bytes, bytes], coarse levels first
   const n = new Uint32Array(b, 0, 1)[0], H = new Uint32Array(b, 4, n * 5); let at = 4 + n * 20;
   for (let i = 0; i < H.length; i += 5) {
@@ -127,8 +131,8 @@ function* putGeo(b) { // pieces of [part, level, new vertices, bytes, bytes], co
   }
 }
 if (pack) for (const _ of putGeo(g0));
-const textures = {}, small = {}, FM = ['bc7-rgba-unorm-srgb', 'bc5-rg-unorm', 'bc1-rgba-unorm', 'bc4-r-unorm'], BS = [16, 16, 8, 8];
-function* putMips(t, b, o, [w, h, , f], from, to) { for (let m = from; m < to; m++) { const bw = Math.ceil((w >> m) / 4), bh = Math.ceil((h >> m) / 4); dev.queue.writeTexture({ texture: t, mipLevel: m }, b, { offset: o, bytesPerRow: bw * BS[f] }, [bw * 4, bh * 4]); o += bw * bh * BS[f]; yield; } }
+const textures = {}, small = {}, FM = mobile ? ['rgba8unorm-srgb', 'rg8unorm', 'rgba8unorm', 'r8unorm'] : ['bc7-rgba-unorm-srgb', 'bc5-rg-unorm', 'bc1-rgba-unorm', 'bc4-r-unorm'], BS = mobile ? [4, 2, 4, 1] : [16, 16, 8, 8], block = mobile ? 1 : 4;
+function* putMips(t, b, o, [w, h, , f], from, to) { for (let m = from; m < to; m++) { const bw = Math.ceil((w >> m) / block), bh = Math.ceil((h >> m) / block); dev.queue.writeTexture({ texture: t, mipLevel: m }, b, { offset: o, bytesPerRow: bw * BS[f] }, [bw * block, bh * block]); o += bw * bh * BS[f]; yield; } }
 const newTex = (w, h, mips, f) => dev.createTexture({ size: [w, h], format: FM[f], mipLevelCount: mips, usage: TU.TEXTURE_BINDING | TU.COPY_DST });
 if (pack) { // small mips of every texture in one file
   const b = await dl.base; let o = 0; for (const n of pack.tex) { const h = new Uint32Array(b, o, 6), [w, hh, mips, f, skip, len] = h; o += 24; const t = newTex(w >> skip, hh >> skip, mips - skip, f); for (const _ of putMips(t, b, o, [w >> skip, hh >> skip, 0, f], 0, mips - skip)); textures[n] = t.createView(); if (skip) small[n] = { h, t, b: b.slice(o, o + len) }; o += len; }
@@ -195,7 +199,7 @@ for (const g of geo.groups) if (g.inst.length) { const a = new Float32Array(g.in
 
 // lights
 const lights = new Set(); geo.lights.forEach(l => lights.add({ ...l, base: true })); let lightBuf = buf(256 * 144, BU.STORAGE | BU.COPY_DST), cellBuf = buf(256 * 64 * 4, BU.STORAGE | BU.COPY_DST), lightsDirty = true, cell0 = 0;
-const spotMaps = dev.createTexture({ size: [512, 512, 32], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), spotQ = [];
+const spotMaps = dev.createTexture({ size: mobile ? [256, 256, 32] : [512, 512, 32], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), spotQ = [];
 { let lay = 0; for (const l of lights) if (l.sh && l.t && lay < 32) { l.lay = lay++; l.m = spotMatrix(l); spotQ.push(l); } }
 function spotMatrix(l) { const f = l.d, up0 = Math.abs(f[2]) > .99 ? [1, 0, 0] : [0, 0, 1], r = norm3(cross3(up0, f)), u = cross3(f, r), t = Math.tan((l.co + 1.5) * Math.PI / 180), n = 8, fa = l.r, A = fa / (fa - n), B = -n * A; return new Float32Array([r[0] / t, u[0] / t, f[0] * A, f[0], r[1] / t, u[1] / t, f[1] * A, f[1], r[2] / t, u[2] / t, f[2] * A, f[2], 0, 0, B, 0]); }
 function cross3(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
@@ -245,8 +249,8 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) { keys.clear(); if (started && !menu) toggleMenu(true); } }); // Esc frees the mouse without a key event
-const lock = again => { try { canvas.requestPointerLock()?.catch?.(() => { if (!again) setTimeout(() => menu || lock(true), 1300); }); } catch { } }; // browsers refuse for about a second after Esc
-canvas.addEventListener('click', () => { if (started && !menu) { audio(); lock(); } });
+const lock = again => { if (touch) return; try { canvas.requestPointerLock()?.catch?.(() => { if (!again) setTimeout(() => menu || lock(true), 1300); }); } catch { } }; // browsers refuse for about a second after Esc
+canvas.addEventListener('click', () => { if (started && !menu && !touch) { audio(); lock(); } });
 document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .026 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
 let wheelAcc = 0; addEventListener('wheel', e => { e.preventDefault(); if (menu || !started) return; wheelAcc += e.deltaMode ? e.deltaY * 33 : e.deltaY; while (Math.abs(wheelAcc) >= 50) { const s = Math.sign(wheelAcc); P.tfov = clamp(P.tfov + 5 * s, 30, 105); wheelAcc = Math.abs(wheelAcc) >= 100 ? wheelAcc - 100 * s : 0; } }, { passive: false });
 
@@ -267,7 +271,7 @@ function draw() {
     else { r.querySelector('b').textContent = p + '%'; r.setAttribute('aria-valuenow', p); } });
   if (gain) gain.gain.value = set.vol;
 }
-function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { sel = 0; document.exitPointerLock(); keys.clear(); draw(); } else { save(); lock(); } }
+function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { sel = 0; document.exitPointerLock?.(); keys.clear(); draw(); } else { save(); lock(); } }
 function menuKey(e) {
   const k = rows[sel].dataset.k, nudge = d => slide[k]?.(set[k] + d);
   const f = { ArrowUp: () => sel = (sel + rows.length - 1) % rows.length, ArrowDown: () => sel = (sel + 1) % rows.length, ArrowRight: () => nudge(.05), ArrowLeft: () => nudge(-.05), Enter: () => act[k]?.() }[e.code]; if (f) { e.preventDefault(); f(); draw(); }
@@ -356,13 +360,13 @@ function walk(dt) {
 }
 
 // ------------------------------------------------ targets
-const CSM = 2048, csmTex = dev.createTexture({ size: [CSM, CSM, 3], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), csmV = [0, 1, 2].map(i => csmTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
+const CSM = mobile ? 1024 : 2048, csmTex = dev.createTexture({ size: [CSM, CSM, 3], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), csmV = [0, 1, 2].map(i => csmTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
 const fog3 = [0, 1, 2].map(() => dev.createTexture({ size: [160, 90, 64], dimension: '3d', format: HDR, usage: TU.STORAGE_BINDING | TU.TEXTURE_BINDING }).createView());
 const frameU = buf(1024, BU.UNIFORM | BU.COPY_DST), viewU = Array.from({ length: NV }, () => { const b = buf(224, BU.UNIFORM | BU.COPY_DST); return { b, bg: dev.createBindGroup({ layout: L0, entries: [{ binding: 0, resource: { buffer: b } }] }) }; });
 const exB = upload(new Float32Array([5, .06]), BU.STORAGE | BU.COPY_SRC), hiB = buf(256, BU.STORAGE), exU = buf(32, BU.UNIFORM | BU.COPY_DST);
 let R = null, reset = 1, scale = +(Q.get('scale') || 1);
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2), fixed = Q.get('res')?.split('x').map(Number); let w = fixed ? fixed[0] : canvas.clientWidth * dpr, h = fixed ? fixed[1] : canvas.clientHeight * dpr; const mx = +(Q.get('max') || 2560); if (w > mx) { h *= mx / w; w = mx; } w = Math.max(64, Math.floor(w * scale / 2) * 2); h = Math.max(64, Math.floor(h * scale / 2) * 2); if (R && R.w === w && R.h === h) return;
+  const dpr = Math.min(devicePixelRatio || 1, mobile ? 1.25 : 2), fixed = Q.get('res')?.split('x').map(Number); let w = fixed ? fixed[0] : canvas.clientWidth * dpr, h = fixed ? fixed[1] : canvas.clientHeight * dpr; const mx = +(Q.get('max') || (mobile ? 960 : 2560)), extent = mobile ? Math.max(w, h) : w; if (extent > mx) { h *= mx / extent; w *= mx / extent; } w = Math.max(64, Math.floor(w * scale / 2) * 2); h = Math.max(64, Math.floor(h * scale / 2) * 2); if (R && R.w === w && R.h === h) return;
   R?.all.forEach(t => t.destroy()); canvas.width = w; canvas.height = h; const all = [], t = (format, ww = w, hh = h) => { const x = dev.createTexture({ size: [Math.max(1, ww), Math.max(1, hh)], format, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }); all.push(x); return x.createView(); };
   R = { w, h, all, gb: GF.map(f => t(f)), dep: t('depth32float'), ao: t('rg16float', w >> 1, h >> 1), hdr: t(HDR), taa: [t(HDR), t(HDR)], blo: [1, 2, 3, 4, 5, 6].map(i => t(HDR, w >> i, h >> i)), ldr: t('rgba8unorm') }; R.bas = t(HDR, w >> 5, h >> 5);
   const U = { buffer: frameU }, csA = csmTex.createView({ dimension: '2d-array' }), spA = spotMaps.createView({ dimension: '2d-array' }), LB = { buffer: lightBuf }, CB = { buffer: cellBuf }, E = { buffer: exB };
@@ -417,10 +421,10 @@ const fsPass = (e, view, P_, bg, x = {}) => { const p = e.beginRenderPass({ colo
 
 function render(dt) {
   resize(); if (dirtyGroups) rebuildGroups(); const cam = [P.x, P.y, P.eye + P.dip]; if (lightsDirty || Math.abs(cellAt - P.x) > 600) syncLights(P.x);
-  const b = basis(P.yaw, P.pitch), tx = Math.tan(P.fov * Math.PI / 360), ty = tx * R.h / R.w, ji = frame % 8 + 1, jx = (halton(ji, 2) - .5) * 2 / R.w, jy = (halton(ji, 3) - .5) * 2 / R.h;
+  const b = basis(P.yaw, P.pitch), tx = Math.tan(P.fov * Math.PI / 360) * Math.min(1, R.w / R.h), ty = tx * R.h / R.w, ji = frame % 8 + 1, jx = (halton(ji, 2) - .5) * 2 / R.w, jy = (halton(ji, 3) - .5) * 2 / R.h;
   const vpn = persp(b, tx, ty), vp = persp(b, tx, ty, jx, jy); if (!prev) prev = { vpn, cam, t: now, j: [0, 0] };
   const lodK = R.w / (2 * tx) / 1.15 * tune.lod, order = frame % 4, todo = [0]; if (frame % 2 === 0 || !cas[1].ok || reset) todo.push(1); if (order === 1 || !cas[2].ok || reset) todo.push(2); // far cascades refresh at 1/2 and 1/4 rate
-  const cb = basis(P.yaw, P.pitch), ctx_ = Math.tan(Math.max(P.fov, 85) * Math.PI / 360); for (const i of todo) cascade(i, cam, cb, ctx_, ctx_ * R.h / R.w);
+  const cb = basis(P.yaw, P.pitch), ctx_ = Math.tan(Math.max(P.fov, 85) * Math.PI / 360) * Math.min(1, R.w / R.h); for (const i of todo) cascade(i, cam, cb, ctx_, ctx_ * R.h / R.w);
   const cm = cas.map(C => casMat(C, cam)), F = new Float32Array(256); let o = 0; const put = (...a) => { F.set(a.flat(), o); o += a.flat().length; };
   F.set(vpn, 16); F.set(prev.vpn, 32); cm.forEach((m, i) => F.set(m, 48 + i * 16)); o = 96;
   put(cam, now, prev.cam, dt, sunDir, 1, sky.sun.map((v, k) => v * tune.sun * [1.06, 1, .86][k]), 3650, [R.w, R.h], [jx, jy], [splits[0] * .95, splits[1] * .95, 0, 0], b.f, frame, b.r, tx, b.u, ty); 
@@ -454,5 +458,6 @@ function tick(t) {
   ft.push([raw * 1000, performance.now() - c0]); if (ft.length > 4000) ft.shift();
   if (!hud.hidden && frame % 20 === 0) { const l = ft.slice(-60), f = l.reduce((a, x) => a + x[0], 0) / l.length; hud.textContent = `${(1000 / f).toFixed(0)} fps  ${f.toFixed(1)} ms  cpu ${(l.reduce((a, x) => a + x[1], 0) / l.length).toFixed(1)}\n${R.w}x${R.h}  static ${(tris / 1e6).toFixed(2)}M / ${calls}\nx ${P.x.toFixed(0)} y ${P.y.toFixed(0)} z ${P.z.toFixed(0)}  tiles ${tiles.size}\n` + Object.entries(stats.gpu).map(([k, v]) => k + ' ' + v.toFixed(2)).join('  '); }
 }
-requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); say('', 1); started = true; $('#load').hidden = true; $('#hint').hidden = false; if (pack) sharpen();
+if (touch) touchControls(canvas, P, keys, set, audio, toggleMenu, () => { P.jump = now; });
+requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); say('', 1); started = true; $('#load').hidden = true; $('#hint').hidden = false; if (pack && !mobile) sharpen();
 window.forest = { more, sky, statics, get glist() { return glist; }, P, set, tune, stats, errors, ft, tiles, keys, flights, get ready() { return !more.left && !spotQ.length && frame > 90; }, get kicks() { return kicks; }, get frame() { return frame; }, reset() { reset = 1; ft.length = 0; }, floorZ, center, walk, setAuto(a) { auto = a; }, setTime(t) { now = t; }, groups: () => glist.length, adapter: adapter.info };

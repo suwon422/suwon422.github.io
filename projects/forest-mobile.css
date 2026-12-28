@@ -1,0 +1,15 @@
+canvas { touch-action:none }
+#load { padding:20px; overflow:auto }
+#menu { max-height:90dvh; overflow:auto; box-sizing:border-box }
+#controls { position:fixed; inset:0; pointer-events:none; user-select:none }
+#menu:not([hidden]) ~ #controls, #load:not([hidden]) ~ #controls { display:none }
+#controls button, #stick { position:absolute; border:1px solid #fff5; border-radius:40px; background:#161b1d66; color:white; min-height:44px; min-width:66px }
+#controls button { pointer-events:auto; touch-action:none }
+#pause { right:max(18px,env(safe-area-inset-right)); top:max(14px,env(safe-area-inset-top)) }
+#hop { right:9%; bottom:14%; height:66px }
+#stick { display:grid; place-items:center; left:18%; bottom:calc(16% + 38px); width:76px; height:76px; transform:translate(-50%,50%) }
+#stick i { width:30px; height:30px; background:#fff8; border-radius:50% }
+@media(pointer:coarse) {
+  #hint { bottom:8px; white-space:nowrap; font-size:12px; padding:6px 12px }
+  .row input { font-size:16px }
+}
