@@ -294,24 +294,53 @@ rows.forEach((r, i) => {
 
 // ------------------------------------------------ sound
 let ac = null, gain = null, crunch = [], lastS = 0; const fr = new Rng(326);
-function brook(c) { // a small stream: a faint hush under many little bubbles, each a short rising chirp (synthesised here, no recording)
+function brook(c) {
   const sr = c.sampleRate, n = sr * 12, b = c.createBuffer(2, n, sr), L = b.getChannelData(0), Q_ = b.getChannelData(1), R = new Rng(77);
   for (const d of [L, Q_]) { let p = 0, q = 0; for (let i = -4000; i < n; i++) { p += .09 * (R.f() * 2 - 1 - p); q += .012 * (p - q); if (i >= 0) d[i] = (p - q) * .05; } for (let i = 0; i < 9000; i++) { const t = i / 9000; d[i] = d[i] * t + d[n - 9000 + i] * (1 - t); } }
-  for (let k = 0; k < 12 * 70; k++) {
-    const f = 330 * Math.pow(6, R.f()), T = R.r(5, 14) / f, g = .055 * Math.pow(R.f(), 3) + .004, up = R.r(.02, .22), pan = R.f(), at = Math.floor(R.f() * n), m = Math.floor(T * 6 * sr); let ph = 0;
-    for (let i = 0; i < m; i++) { const t = i / sr; ph += 6.28319 * f * (1 + up * t / T) / sr; const v = g * Math.min(1, t / (T * .25)) * Math.exp(-t / T) * Math.sin(ph), j = (at + i) % (n - 9000); L[j] += v * (1 - pan); Q_[j] += v * pan; }
-  }
   return b;
 }
-function stream_() { const s = ac.createBufferSource(), out = ac.createGain(); out.gain.value = 0; s.buffer = water_ = brook(ac); s.loop = true; s.loopEnd = 12 - 9000 / ac.sampleRate; s.connect(out).connect(gain); s.start(); return out; }
-function splash(run, k) { const s = ac.createBufferSource(), g = ac.createGain(), t = ac.currentTime; s.buffer = water_; s.playbackRate.value = fr.r(.6, .8); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? 3.4 : 2.4) * k, t + .05); g.gain.setTargetAtTime(0, t + .09, .09); s.connect(g).connect(gain); s.start(t, fr.r(0, 10)); s.stop(t + .7); }
-let water_ = null;
+function stream_() { const s = ac.createBufferSource(), out = ac.createGain(); out.gain.value = 0; s.buffer = brook(ac); s.loop = true; s.loopEnd = 12 - 9000 / ac.sampleRate; s.connect(out).connect(gain); s.start(); return out; }
+// Water.wav: four wading steps, two bank entries, then a two-second jump splash.
+let waterSounds, lastWade = 0, entry = 4;
+function splash(kind, run, strength) {
+  if (!waterSounds) return;
+  const src = ac.createBufferSource(), volume = ac.createGain();
+  src.buffer = waterSounds;
+  src.playbackRate.value = fr.r(.94, 1.05) * (run && kind === 'entry' ? 1.06 : 1);
+  let offset;
+  if (kind === 'jump') {
+    offset = 6;
+    volume.gain.value = clamp(strength / 1400, .15, .4);
+  } else if (kind === 'entry') {
+    offset = entry = 9 - entry;
+    volume.gain.value = run ? .19 : .14;
+  } else {
+    offset = lastWade = (lastWade + fr.i(1, 3)) % 4;
+    volume.gain.value = (run ? .14 : .10) * (.65 + .35 * clamp(strength / 25, 0, 1));
+  }
+  volume.gain.value *= fr.r(.9, 1.08);
+  src.connect(volume).connect(gain);
+  src.start(0, offset, offset === 6 ? 2 : 1);
+}
 let river = null, riverGain = 0;
-async function audio() { if (ac) return ac.resume(); ac = new AudioContext(); gain = ac.createGain(); gain.gain.value = set.vol; gain.connect(ac.destination); river = stream_(); const load = async n => ac.decodeAudioData(await (await fetch('data/snd/' + n)).arrayBuffer());
-  try { const g = ac.createBufferSource(); g.buffer = await load(pack ? 'Grove.flac' : 'Grove.wav'); g.loop = true; g.connect(gain); g.start(); crunch = await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => load(`Crunch${i}.wav`))); } catch (e) { console.warn('audio', e); } }
-function step(run, k = 1) { if (!crunch.length) return; if (P.z < 6) return splash(run, k);
-  lastS = (lastS + fr.i(1, crunch.length - 1)) % crunch.length; const s = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(), t = ac.currentTime; s.buffer = crunch[lastS]; lp.type = 'lowpass'; lp.frequency.value = run ? 1900 : 1600; lp.Q.value = .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? .75 : .55) * k * fr.r(.85, 1.05), t + .03); s.playbackRate.value = fr.r(.82, .95); s.connect(lp).connect(g).connect(gain); s.start(); }
+async function audio() {
+  if (ac) return ac.resume();
+  ac = new AudioContext(); gain = ac.createGain(); gain.gain.value = set.vol; gain.connect(ac.destination);
+  river = stream_();
+  const load = async url => ac.decodeAudioData(await (await fetch(url)).arrayBuffer());
+  const warn = e => console.warn('audio', e);
+  load('data/snd/Water.wav').then(buffer => { waterSounds = buffer; }).catch(warn);
+  Promise.all(Array.from({length: 7}, (_, i) => load('../forest-path/data/snd/Crunch' + i + '.wav')))
+    .then(buffers => { crunch = buffers; }).catch(warn);
+  try {
+    const g = ac.createBufferSource();
+    g.buffer = await load(pack ? 'data/snd/Grove.flac' : 'data/snd/Grove.wav');
+    g.loop = true; g.connect(gain); g.start();
+  } catch (e) { warn(e); }
+}
+function step(run, k = 1) { if (!crunch.length) return; lastS = (lastS + fr.i(1, crunch.length - 1)) % crunch.length; const s = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(), t = ac.currentTime; s.buffer = crunch[lastS]; lp.type = 'lowpass'; lp.frequency.value = run ? 1500 : 1150; lp.Q.value = .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? .27 : .19) * k * fr.r(.85, 1.05), t + .03); s.playbackRate.value = fr.r(.82, .95); s.connect(lp).connect(g).connect(gain); s.start(); }
 
+let wet = P.z <= 0;
 let now = 0, auto = Q.get('auto'); // auto=walk|run|back : hands-free traverse for checks
 function walk(dt) {
   if (Q.has('hold')) return; let f = +(keys.has('KeyW')) - +(keys.has('KeyS')), r = +(keys.has('KeyD')) - +(keys.has('KeyA')), run = keys.has('ShiftLeft') || keys.has('ShiftRight');
@@ -328,7 +357,24 @@ function walk(dt) {
   if (P.air) { const lag = (P.eye - P.z - EYE) * Math.exp(-dt * 13); P.z += P.vz * dt - 490 * dt * dt; P.vz -= 980 * dt; if (P.z <= fz && P.vz < 0) { land = -P.vz; P.z = fz; P.air = false; P.vz = 0; P.dv = -Math.min(land, 600) * .8; } else P.z = Math.max(P.z, fz); P.eye = P.z + EYE + lag; }
   else { P.z = fz; const ez = P.z + EYE; P.eye += (ez - P.eye) * (1 - Math.exp(-dt * 13)); P.eye = clamp(P.eye, ez - 14, ez + 14); }
   P.dv += (-196 * P.dip - 28 * P.dv) * dt; P.dip += P.dv * dt; // knees absorb the landing
-  const v = Math.hypot(P.vx, P.vy); if (land) { P.stride = 0; step(false, 1.25); } P.stride = v > 20 && !P.air ? P.stride + v * dt : 0; const len = 75 + 41 * clamp((v - 228) / 248, 0, 1); if (P.stride >= len) { P.stride %= len; step(run); }
+  // Detect surface contact before the feet reach the bed. A small exit margin prevents shore chatter.
+  const v = Math.hypot(P.vx, P.vy), wasWet = wet;
+  wet = P.z <= (wasWet ? 2 : 0);
+  if (wet && !wasWet) {
+    P.stride = 0;
+    if (land || P.air) splash('jump', run, land || -P.vz);
+    else splash('entry', run);
+  } else if (land) {
+    P.stride = 0;
+    if (!wet) step(false, 1.25);
+  }
+  P.stride = v > 20 && !P.air ? P.stride + v * dt : 0;
+  const len = 75 + 41 * clamp((v - 228) / 248, 0, 1);
+  if (P.stride >= len) {
+    P.stride %= len;
+    if (wet) splash('wade', run, -P.z);
+    else step(run);
+  }
   if (river) { const S = bank(P.x), near = 1 - ease(0, 1390, Math.max(P.y - S, S - width(P.x) - P.y)), c = current(Math.floor(P.x / SPAN)); riverGain += (near * near * (.39 + .32 * c.strength * ease(0, 1, 1 - Math.abs(P.x - c.bar) / 345)) - riverGain) * Math.min(1, dt * 3); river.gain.value = riverGain * 3; }
 }
 
