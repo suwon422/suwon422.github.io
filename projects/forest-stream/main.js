@@ -1,0 +1,384 @@
+import * as W from './shaders.js';
+import mats from './materials.js';
+import { center, bank, width, current, height, step as ease, Rng, SPAN } from './forest.js';
+
+const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search);
+const say = (t, p) => { $('#msg').textContent = t; if (p != null) $('#bar i').style.width = p * 100 + '%'; };
+const fail = t => { $('#load').hidden = false; $('#load').classList.add('err'); $('#msg').textContent = t; throw new Error(t); };
+addEventListener('unhandledrejection', e => { if (!$('#load').hidden) fail('시작하지 못했습니다: ' + (e.reason?.message || e.reason)); });
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// ------------------------------------------------ device
+if (!navigator.gpu) fail('이 브라우저는 WebGPU를 지원하지 않습니다. 최신 Chrome 또는 Edge로 열어주세요.');
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) || fail('WebGPU 그래픽 장치를 찾지 못했습니다. 브라우저의 하드웨어 가속을 켜주세요.');
+if (!adapter.features.has('texture-compression-bc')) fail('이 그래픽 장치는 BC 텍스처 압축을 지원하지 않습니다. 데스크톱 GPU가 필요합니다.');
+const lim = adapter.limits, feats = ['texture-compression-bc']; if (adapter.features.has('timestamp-query')) feats.push('timestamp-query');
+const dev = await adapter.requestDevice({ requiredFeatures: feats, requiredLimits: { maxBufferSize: Math.min(lim.maxBufferSize, 2 ** 30), maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 2 ** 30) } });
+const errors = []; dev.onuncapturederror = e => { if (errors.length < 20) { errors.push(e.error.message); console.error(e.error.message); } };
+dev.lost.then(i => { if (i.reason !== 'destroyed') fail('그래픽 장치 연결이 끊겼습니다. 새로고침해 주세요. (' + i.message + ')'); });
+const canvas = $('canvas'), ctx = canvas.getContext('webgpu'), fmt = navigator.gpu.getPreferredCanvasFormat();
+ctx.configure({ device: dev, format: fmt, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+const BU = GPUBufferUsage, TU = GPUTextureUsage;
+const buf = (size, usage) => dev.createBuffer({ size: Math.ceil(size / 4) * 4, usage });
+const upload = (data, usage) => { const b = buf(data.byteLength, usage | BU.COPY_DST); const n = data.byteLength & ~3; dev.queue.writeBuffer(b, 0, data.buffer || data, data.byteOffset || 0, n); if (n < data.byteLength) { const t = new Uint8Array(4); t.set(new Uint8Array(data.buffer || data, (data.byteOffset || 0) + n)); dev.queue.writeBuffer(b, n, t); } return b; };
+
+// ------------------------------------------------ assets
+// data/pack.json exists only in the packed build (tools/pack.mjs): gzip files, meshopt-coded geometry
+const pack = await fetch('data/pack.json').then(r => r.ok ? r.json() : null), mo = pack && (await import('./meshopt.js')).MeshoptDecoder; await mo?.ready;
+let got = 0; const total = pack?.first || 162e6;
+async function bin(url, late) { // late: arrives while the scene is running, so no progress and no fatal error
+  const r = await fetch('data/' + url + (pack ? '.gz' : '')); if (!r.ok) { if (late) throw new Error(url + ' ' + r.status); fail('파일을 읽지 못했습니다: ' + url); }
+  const count = new TransformStream({ transform(v, k) { if (!late) { got += v.length; say('숲을 불러오는 중', Math.min(.8, got / total * .8)); } k.enqueue(v); } }), body = r.body.pipeThrough(count);
+  return new Response(pack ? body.pipeThrough(new DecompressionStream('gzip')) : body).arrayBuffer();
+}
+const js = async u => (await fetch('data/' + u)).json();
+// everything the first picture needs; the mesh list is tiny and comes first
+const geo = await (pack ? bin('geo.json').then(b => JSON.parse(new TextDecoder().decode(b))) : fetch('data/geo.json').then(r => r.json()));
+const dl = { g0: pack ? bin('geo.0') : Promise.all([bin('geo.vb'), bin('geo.ib')]), base: pack && bin('tex/base.bin') };
+
+// ------------------------------------------------ pipelines
+const VS = GPUShaderStage.VERTEX, FSg = GPUShaderStage.FRAGMENT, CS = GPUShaderStage.COMPUTE;
+const smpA = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 8 });
+const lin = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' }), linW = dev.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat' }), cmp = dev.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+const L0 = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: VS | FSg, buffer: {} }] });
+const L2 = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: VS, buffer: { hasDynamicOffset: true, minBindingSize: 48 } }, { binding: 1, visibility: VS, buffer: { type: 'read-only-storage' } }] });
+const vbl = [{ arrayStride: 20, attributes: [{ shaderLocation: 0, offset: 0, format: 'unorm16x4' }, { shaderLocation: 1, offset: 8, format: 'snorm8x4' }, { shaderLocation: 2, offset: 12, format: 'unorm16x2' }, { shaderLocation: 3, offset: 16, format: 'unorm8x4' }] },
+  { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 4, offset: 0, format: 'uint32' }] }];
+const GF = ['rgba8unorm-srgb', 'rgb10a2unorm', 'rgba8unorm', 'rgba16float'], M = {};
+const pipes = Promise.all(Object.keys(mats).map(async name => {
+  const m = mats[name], mod = dev.createShaderModule({ code: W.materialModule(m, name), label: name });
+  const info = (await mod.getCompilationInfo()).messages.filter(x => x.type === 'error'); if (info.length) { console.error(name, info.map(i => i.lineNum + ': ' + i.message).join('\n')); errors.push(name + ' ' + info[0].message); return; }
+  const L1 = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: FSg, sampler: {} }, ...m.tex.map((_, i) => ({ binding: i + 1, visibility: FSg, texture: {} }))] });
+  const layout = dev.createPipelineLayout({ bindGroupLayouts: [L0, L1, L2] }), prim = { topology: 'triangle-list', cullMode: 'none', frontFace: 'ccw' };
+  const shadow = (bias, slope) => dev.createRenderPipelineAsync({ label: name + ' depth', layout, vertex: { module: mod, entryPoint: 'vsd', buffers: vbl }, fragment: m.mask ? { module: mod, entryPoint: 'fsd', targets: [] } : undefined, primitive: prim, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: bias, depthBiasSlopeScale: slope } });
+  const [g, s] = await Promise.all([dev.createRenderPipelineAsync({ label: name, layout, vertex: { module: mod, entryPoint: 'vs', buffers: vbl }, fragment: { module: mod, entryPoint: 'fs', targets: GF.map(format => ({ format })) }, primitive: prim, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } }), shadow(2, 1.6)]);
+  M[name] = { g, s, order: m.mask ? 1 : 0, tex: m.tex, L1 };
+}));
+const cullMod = dev.createShaderModule({ code: W.CULL });
+const LC = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: CS, buffer: { hasDynamicOffset: true } }, { binding: 1, visibility: CS, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: CS, buffer: { type: 'storage' } }, { binding: 3, visibility: CS, buffer: { type: 'storage' } }] });
+const cullP = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [LC] }), compute: { module: cullMod, entryPoint: 'main' } });
+
+const HDR = 'rgba16float', T = (sampleType = 'float', viewDimension = '2d') => ({ texture: { sampleType, viewDimension } }), UB = { buffer: {} }, RO = { buffer: { type: 'read-only-storage' } }, RW = { buffer: { type: 'storage' } };
+function pass(code, entries, target, { fs = 'fs', cs } = {}) {
+  const e = Object.entries(entries).map(([b, r]) => ({ binding: +b, visibility: cs ? CS : FSg | VS, ...r })), l = dev.createBindGroupLayout({ entries: e }), module = dev.createShaderModule({ code }), layout = dev.createPipelineLayout({ bindGroupLayouts: [l] });
+  // uniform/storage in vertex stage is harmless for read-only bindings used by fullscreen passes
+  const mk = cs ? ep => dev.createComputePipeline({ layout, compute: { module, entryPoint: ep } }) : ep => dev.createRenderPipeline({ layout, vertex: { module, entryPoint: 'fsq' }, fragment: { module, entryPoint: ep, targets: [{ format: target }] } });
+  const p = cs ? Object.fromEntries(cs.map(c => [c, mk(c)])) : mk(fs);
+  return { p, bg: res => dev.createBindGroup({ layout: l, entries: Object.entries(res).map(([b, r]) => ({ binding: +b, resource: r })) }) };
+}
+const S = { sampler: {} }, SC = { sampler: { type: 'comparison' } };
+const Pao = pass(W.AO, { 0: UB, 1: T('depth'), 2: T('unfilterable-float') }, 'rg16float');
+const Plight = pass(W.LIGHT, { 0: UB, 1: T(), 2: T(), 3: T(), 4: T(), 5: T('depth'), 6: T(), 7: T('depth', '2d-array'), 9: SC, 12: T(), 13: S, 14: T('float', '3d') }, HDR);
+const fogL = { 0: UB, 1: { storageTexture: { access: 'write-only', format: HDR, viewDimension: '3d' } }, 2: T('float', '3d'), 3: S, 7: T('depth', '2d-array'), 9: SC };
+const Pfog = pass(W.FOG, fogL, null, { cs: ['scatter', 'integrate'] });
+const Ptaa = pass(W.TAA, { 0: UB, 1: T(), 2: T(), 3: T(), 4: T('depth'), 5: S, 6: RO }, HDR);
+const Pexp = pass(W.EXPO, { 0: T(), 1: RW, 2: RW, 3: UB }, null, { cs: ['hist', 'solve'] });
+const Pdown = pass(W.BLOOM, { 0: T(), 1: S }, HDR, { fs: 'down' }), Pup = pass(W.BLOOM, { 0: T(), 1: S }, HDR, { fs: 'up' });
+{ // additive upsample
+  const module = dev.createShaderModule({ code: W.BLOOM }), l = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: FSg, texture: {} }, { binding: 1, visibility: FSg, sampler: {} }] });
+  Pup.p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [l] }), vertex: { module, entryPoint: 'fsq' }, fragment: { module, entryPoint: 'up', targets: [{ format: HDR, blend: { color: { srcFactor: 'constant', dstFactor: 'constant', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } } }] } });
+  Pup.bg = r => dev.createBindGroup({ layout: l, entries: [0, 1].map(b => ({ binding: b, resource: r[b] })) });
+}
+const Pwater = (() => { // blended over the lit scene, depth-tested against it
+  const module = dev.createShaderModule({ code: W.WATER }), e = (b, r) => ({ binding: b, visibility: VS | FSg, ...r });
+  const l0 = dev.createBindGroupLayout({ entries: [e(0, UB), e(1, T('depth')), e(2, T()), e(3, T()), e(4, S), e(7, T('depth', '2d-array')), e(9, SC), e(12, T()), e(13, S), e(14, T('float', '3d'))] });
+  const l1 = dev.createBindGroupLayout({ entries: [e(0, { buffer: { hasDynamicOffset: true, minBindingSize: 48 } }), e(1, T()), e(2, S)] });
+  return { l0, l1, p: dev.createRenderPipelineAsync({ label: 'water', layout: dev.createPipelineLayout({ bindGroupLayouts: [l0, l1] }), vertex: { module, entryPoint: 'vs', buffers: [vbl[0]] }, primitive: { topology: 'triangle-list' }, depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' },
+    fragment: { module, entryPoint: 'fs', targets: [{ format: HDR, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }) };
+})();
+const Ptone = pass(W.TONE, { 0: UB, 1: T(), 2: T(), 3: S, 4: RO, 5: T(), 6: T() }, 'rgba8unorm'), Pleaf = pass(W.LEAF, { 0: T() }, fmt);
+
+// ------------------------------------------------ sky and sun: UE SkyAtmosphere parameters, marched on the CPU
+const sunDir = geo.sun.d.map(x => -x), sky = (() => {
+  const Rg = 6360, Rt = 6420, bR = [.175287, .409607, 1].map(x => x * .0331), mS = .003996, mE = .00444, oz = [.000650, .001881, .000085];
+  const dens = h => [Math.exp(-h / 8), Math.exp(-h / 1.2), Math.max(0, 1 - Math.abs(h - 25) / 15)];
+  const ext = d => bR.map((b, i) => b * d[0] + mE * d[1] + oz[i] * d[2]);
+  const hit = (h, mu, R) => { const r = Rg + h, b = r * mu, D = R * R - r * r + b * b; return D < 0 ? -1 : -b + Math.sqrt(D); };
+  const trans = (h, mu) => { const L = hit(h, mu, Rt), n = 24, o = [0, 0, 0]; for (let i = 0; i < n; i++) { const t = (i + .5) / n * L, r = Rg + h, hh = Math.sqrt(r * r + t * t + 2 * r * t * mu) - Rg; const e = ext(dens(hh)); for (let k = 0; k < 3; k++) o[k] += e[k] * L / n; } return o.map(x => Math.exp(-x)); };
+  const E = geo.sun.c.map(c => c * geo.sun.i), mu = sunDir[2];
+  const look = d => {
+    const z = Math.max(d[2], .002), L = hit(.3, z, Rt), n = 32, c = d[0] * sunDir[0] + d[1] * sunDir[1] + z * sunDir[2], pr = .0596831 * (1 + c * c), g = .8, pm = .1193662 * (1 - g * g) * (1 + c * c) / ((2 + g * g) * Math.pow(1 + g * g - 2 * g * c, 1.5)), o = [0, 0, 0], T = [1, 1, 1];
+    for (let i = 0; i < n; i++) {
+      const t0 = (i / n) ** 2 * L, t1 = ((i + 1) / n) ** 2 * L, t = (t0 + t1) / 2, r = Rg + .3, h = Math.sqrt(r * r + t * t + 2 * r * t * z) - Rg, D = dens(h), e = ext(D), ts = trans(Math.max(h, .01), mu);
+      for (let k = 0; k < 3; k++) { const s = bR[k] * D[0], m = mS * D[1], ms = (s + m) * .0795775 * .32 /* multiple scattering + 0.4 ground bounce */; const a = Math.exp(-e[k] * (t1 - t0)); o[k] += T[k] * E[k] * ((s * pr + m * pm) * ts[k] + ms) * (1 - a) / Math.max(e[k], 1e-9); T[k] *= a; }
+    } return o;
+  };
+  const w = 128, h = 64, px = new Float32Array(w * h * 4), sh = Array.from({ length: 9 }, () => [0, 0, 0]);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const th = (y + .5) / h * Math.PI, ph = ((x + .5) / w - .5) * 2 * Math.PI, d = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)], c = look(d); px.set([...c, 1], (y * w + x) * 4);
+    if (d[2] < 0) continue; const da = 2 * Math.PI / w * Math.PI / h * Math.sin(th), [X, Y, Z] = d;
+    const B = [.282095, .488603 * Y, .488603 * Z, .488603 * X, 1.092548 * X * Y, 1.092548 * Y * Z, .315392 * (3 * Z * Z - 1), 1.092548 * X * Z, .546274 * (X * X - Y * Y)];
+    for (let i = 0; i < 9; i++) for (let k = 0; k < 3; k++) sh[i][k] += c[k] * B[i] * da;
+  }
+  // irradiance/pi SH evaluated with plain polynomials in the shader
+  const A = [1, 2 / 3, 2 / 3, 2 / 3, .25, .25, .25, .25, .25], N = [.282095, .488603, .488603, .488603, 1.092548, 1.092548, .315392, 1.092548, .546274];
+  const f16 = v => { const f = new Float32Array([v]), i = new Uint32Array(f.buffer)[0], e = (i >> 23 & 255) - 112; return e <= 0 ? 0 : e > 30 ? 0x7bff : e << 10 | i >> 13 & 1023; };
+  const tex = dev.createTexture({ size: [w, h], format: HDR, usage: TU.TEXTURE_BINDING | TU.COPY_DST }); dev.queue.writeTexture({ texture: tex }, Uint16Array.from(px, f16), { bytesPerRow: w * 8 }, [w, h]);
+  return { view: tex.createView(), sh: sh.map((c, i) => c.map((v, k) => v * A[i] * N[i])), sun: E.map((e, k) => e * trans(.3, mu)[k]) };
+})();
+
+// ------------------------------------------------ geometry and textures
+const worker = new Worker('./worker.js', { type: 'module' }), need = [], early = [], mid0 = Math.floor(+(Q.get('x') ?? 0) / SPAN); for (let i = -8; i <= 8; i++) need.push(mid0 + i); need.sort((a, b) => Math.abs(a - mid0) - Math.abs(b - mid0));
+let wake = null; worker.onmessage = ({ data }) => { early.push(data); wake?.(); }; for (const index of need) worker.postMessage({ index });
+const g0 = await dl.g0, VB = pack ? buf(pack.vb, BU.VERTEX | BU.COPY_DST) : upload(g0[0], BU.VERTEX), IB = pack ? buf(pack.ib, BU.INDEX | BU.COPY_DST) : upload(g0[1], BU.INDEX);
+const parts = Object.values(geo.meshes).map(m => ({ m, n: 0, lod: m.lod }));
+function* putGeo(b) { // pieces of [part, level, new vertices, bytes, bytes], coarse levels first
+  const n = new Uint32Array(b, 0, 1)[0], H = new Uint32Array(b, 4, n * 5); let at = 4 + n * 20;
+  for (let i = 0; i < H.length; i += 5) {
+    const q = parts[H[i]], l = q.m.lod[H[i + 1]], nv = H[i + 2]; if (nv) { const v = new Uint8Array(nv * 20); mo.decodeVertexBuffer(v, nv, 20, new Uint8Array(b, at, H[i + 3])); dev.queue.writeBuffer(VB, (q.m.v + q.n) * 20, v); q.n += nv; } at += H[i + 3];
+    const x = new Uint8Array(Math.ceil(l[1] / 2) * 4); mo.decodeIndexBuffer(x.subarray(0, l[1] * 2), l[1], 2, new Uint8Array(b, at, H[i + 4])); dev.queue.writeBuffer(IB, l[0] * 2, x); at += H[i + 4];
+    yield;
+  }
+}
+if (pack) for (const _ of putGeo(g0));
+const textures = {}, small = {}, FM = ['bc7-rgba-unorm-srgb', 'bc5-rg-unorm', 'bc1-rgba-unorm', 'bc4-r-unorm'], BS = [16, 16, 8, 8];
+function* putMips(t, b, o, [w, h, , f], from, to) { for (let m = from; m < to; m++) { const bw = Math.ceil((w >> m) / 4), bh = Math.ceil((h >> m) / 4); dev.queue.writeTexture({ texture: t, mipLevel: m }, b, { offset: o, bytesPerRow: bw * BS[f] }, [bw * 4, bh * 4]); o += bw * bh * BS[f]; yield; } }
+const newTex = (w, h, mips, f) => dev.createTexture({ size: [w, h], format: FM[f], mipLevelCount: mips, usage: TU.TEXTURE_BINDING | TU.COPY_DST });
+if (pack) { // small mips of every texture in one file
+  const b = await dl.base; let o = 0; for (const n of pack.tex) { const h = new Uint32Array(b, o, 6), [w, hh, mips, f, skip, len] = h; o += 24; const t = newTex(w >> skip, hh >> skip, mips - skip, f); for (const _ of putMips(t, b, o, [w >> skip, hh >> skip, 0, f], 0, mips - skip)); textures[n] = t.createView(); if (skip) small[n] = { h, t, b: b.slice(o, o + len) }; o += len; }
+} else { // bounded parallel streaming keeps peak memory low
+  const q = [...new Set([...Object.values(mats).flatMap(m => m.tex), 'Ripple'])];
+  await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const n = q.pop(), b = await bin(`tex/${n}.bin`), h = new Uint32Array(b, 0, 4), t = newTex(...h); for (const _ of putMips(t, b, 16, h, 0, h[2])); textures[n] = t.createView(); } }));
+}
+say('셰이더를 준비하는 중', .82); await pipes; Pwater.p = await Pwater.p; if (errors.length) fail('셰이더 오류: ' + errors[0]);
+const bindMat = m => { m.bg = dev.createBindGroup({ layout: m.L1, entries: [{ binding: 0, resource: smpA }, ...m.tex.map((t, i) => ({ binding: i + 1, resource: textures[t] }))] }); }; for (const n in M) bindMat(M[n]);
+// the rest of the packed build, after the first picture: a few ms of uploads at a time
+const more = { left: pack ? pack.geo - 1 + Object.keys(small).length : 0 };
+async function sharpen() {
+  const get = async u => { for (let i = 0; ; i++) try { return await bin(u, true); } catch (e) { if (i === 3) throw e; await new Promise(r => setTimeout(r, 1500 * (i + 1))); } };
+  let t0 = performance.now(); const slow = async it => { for (const _ of it) if (performance.now() - t0 > 3) { await new Promise(r => setTimeout(r, 12)); t0 = performance.now(); } };
+  const geom = async () => { const f = i => { const p = i < pack.geo ? get('geo.' + i) : null; p?.catch(() => {}); return p; }; let a = f(1), b = f(2); for (let i = 1; i < pack.geo; i++) { await slow(putGeo(await a)); more.left--; a = b; b = f(i + 2); } };
+  const q = pack.tex.filter(n => small[n]), texs = async () => { while (q.length) { const n = q.shift(), { h, t: old, b: sb } = small[n], b = await get(`tex/${n}.bin`), t = newTex(...h); await slow(putMips(t, b, 0, h, 0, h[4])); await slow(putMips(t, sb, 0, h, h[4], h[2])); textures[n] = t.createView(); for (const k in M) if (M[k].tex.includes(n)) bindMat(M[k]); delete small[n]; more.left--; dev.queue.onSubmittedWorkDone().then(() => old.destroy()); } };
+  for (const r of await Promise.allSettled([geom(), texs(), texs(), texs()])) if (r.reason) console.warn('일부 세부 파일을 받지 못했습니다: ' + r.reason.message);
+}
+
+// ------------------------------------------------ scene storage
+class Arena { // dynamic-offset uniform slots
+  constructor(n, stride) { this.st = stride; this.b = buf(n * stride, BU.UNIFORM | BU.COPY_DST); this.free = []; this.top = 0; this.n = n; }
+  put(d) { const i = this.free.pop() ?? this.top++; if (i >= this.n) throw new Error('arena full'); dev.queue.writeBuffer(this.b, i * this.st, d); return i; }
+  del(i) { this.free.push(i); }
+}
+const draws = new Arena(4096, 256), drawData = m => new Float32Array([...m.lo, 0, ...m.ps, 0, ...m.ul, ...m.us]);
+const idInst = upload(new Float32Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, .5, 1e9]), BU.STORAGE), idIdx = upload(new Uint32Array(1), BU.VERTEX);
+const drawBG = inst => dev.createBindGroup({ layout: L2, entries: [{ binding: 0, resource: { buffer: draws.b, size: 48 } }, { binding: 1, resource: { buffer: inst } }] });
+const staticBG = drawBG(idInst);
+const statics = []; // {mat, slot, vb, ib, u32, base, lod, lo, hi, sh, cull}
+const addStatic = (m, x) => { const s = { mat: m.mat, slot: draws.put(drawData(m)), lo: m.lo, hi: m.lo.map((v, k) => v + m.ps[k]), cull: 0, sh: true, ...x }; statics.push(s); return s; };
+const waters = [], calm = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+const NV = 4; // cull views: camera, 3 cascades
+const groups = new Map(); let visBuf = [], argBuf = [], argTpl, cullBG = null, cullU = buf(256 * 1024, BU.UNIFORM | BU.COPY_DST), dirtyGroups = true;
+function group(mesh, mat, sh) {
+  const k = mesh + '|' + mat + '|' + (sh ? 1 : 0); let g = groups.get(k);
+  if (!g) { const m = geo.meshes[mesh]; if (!m) throw new Error('mesh ' + mesh); g = { mesh: m, mat, sh, cap: 0, n: 0, holes: [], slot: draws.put(drawData(m)), cen: m.lo.map((v, i) => v + m.ps[i] / 2), rad: Math.hypot(...m.ps) / 2 }; groups.set(k, g); dirtyGroups = true; }
+  return g;
+}
+function addInst(g, data) { // returns region
+  const n = data.length / 12; let h = g.holes.findIndex(r => r.n >= n), at;
+  if (h >= 0) { const r = g.holes[h]; at = r.at; if (r.n > n) g.holes[h] = { at: at + n, n: r.n - n }; else g.holes.splice(h, 1); }
+  else {
+    if (g.n + n > g.cap) { const cap = Math.ceil(Math.max(g.n + n, g.cap * 1.6, n * 14.5)), b = buf(cap * 48, BU.STORAGE | BU.COPY_DST | BU.COPY_SRC); if (g.buf) { const e = dev.createCommandEncoder(); e.copyBufferToBuffer(g.buf, 0, b, 0, g.n * 48); dev.queue.submit([e.finish()]); g.old = g.buf; } g.buf = b; g.cap = cap; dirtyGroups = true; }
+    at = g.n; g.n += n;
+  }
+  dev.queue.writeBuffer(g.buf, at * 48, data); return { g, at, n };
+}
+function delInst(r) { dev.queue.writeBuffer(r.g.buf, r.at * 48, new Float32Array(r.n * 12)); const H = r.g.holes; H.push({ at: r.at, n: r.n }); H.sort((a, b) => a.at - b.at); for (let i = H.length - 1; i > 0; i--) if (H[i - 1].at + H[i - 1].n === H[i].at) { H[i - 1].n += H[i].n; H.splice(i, 1); } const e = H.at(-1); if (e.at + e.n === r.g.n) { r.g.n = e.at; H.pop(); } }
+let glist = [];
+function rebuildGroups() {
+  glist = [...groups.values()].filter(g => g.cap).sort((a, b) => M[a.mat].order - M[b.mat].order || (a.mat < b.mat ? -1 : 1)); let v = 0, a = 0;
+  for (const g of glist) { g.vis = v; g.arg = a; g.nl = Math.min(4, g.mesh.lod.length); g.lods = g.mesh.lod.slice(0, 3).concat(g.mesh.lod.length > 3 ? [g.mesh.lod[g.mesh.lod.length > 5 ? 5 : g.mesh.lod.length - 1]] : []); if (g.mesh.lod.length > 4) g.lods = [g.mesh.lod[0], g.mesh.lod[1], g.mesh.lod[2], g.mesh.lod[4]]; g.nl = g.lods.length; v += g.cap * g.nl; a += g.nl * 5; }
+  const t = new Uint32Array(a); for (const g of glist) g.lods.forEach((l, i) => t.set([l[1], 0, l[0], g.mesh.v, 0], g.arg + i * 5));
+  [...visBuf, ...argBuf].forEach(b => b.destroy()); argTpl?.destroy(); argTpl = upload(t, BU.COPY_SRC);
+  visBuf = Array.from({ length: NV }, () => buf(v * 4, BU.STORAGE | BU.VERTEX)); argBuf = Array.from({ length: NV }, () => buf(a * 4, BU.STORAGE | BU.INDIRECT | BU.COPY_DST));
+  for (const g of glist) { g.old?.destroy(); g.old = null; g.dbg = drawBG(g.buf); g.cbg = visBuf.map((vb, i) => dev.createBindGroup({ layout: LC, entries: [{ binding: 0, resource: { buffer: cullU, size: 192 } }, { binding: 1, resource: { buffer: g.buf } }, { binding: 2, resource: { buffer: vb } }, { binding: 3, resource: { buffer: argBuf[i] } }] })); }
+  if (glist.length * NV * 256 > cullU.size) throw new Error('cull uniforms'); dirtyGroups = false; reset = 1;
+}
+
+// ------------------------------------------------ streaming
+const tiles = new Map(); let pending = null, queue = [];
+worker.onerror = e => fail('배치 생성 오류: ' + e.message);
+const request = i => { pending = i; worker.postMessage({ index: i }); };
+function* install(o) { // spread uploads over frames
+  const t = { inst: [], blocks: o.blocks }; tiles.set(o.index, t); const up = m => ({ vb: upload(m.vb, BU.VERTEX), ib: upload(m.ib, BU.INDEX), fmt: 'uint32', base: 0, lod: [[0, m.ib.byteLength / 4, 0]] });
+  t.ground = addStatic(o.ground, up(o.ground)); yield;
+  const w = t.water = { ...up(o.water), slot: draws.put(drawData(o.water)), lo: o.water.lo, hi: o.water.lo.map((v, k) => v + o.water.ps[k] + 9), n: o.water.ib.byteLength / 4 };
+  w.map = dev.createTexture({ size: [81, 107], format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST }); flow(w, new Uint8Array(81 * 107 * 4).map((_, i) => i % 4 < 2 ? 128 : 0));
+  w.bg = dev.createBindGroup({ layout: Pwater.l1, entries: [{ binding: 0, resource: { buffer: draws.b, size: 48 } }, { binding: 1, resource: w.map.createView() }, { binding: 2, resource: calm }] }); waters.push(w); yield;
+  let b = 0; for (const [k, a] of o.items) { const [mesh, mat, cull, sh] = k.split('|'), c = +cull || 1e9; for (let i = 11; i < a.length; i += 12) a[i] = c; t.inst.push(addInst(group(mesh, mat, sh === '1'), a)); if ((b += a.byteLength) > 4e5) { b = 0; yield; } }
+}
+const flow = (w, px) => dev.queue.writeTexture({ texture: w.map }, px, { bytesPerRow: 81 * 4 }, [81, 107]);
+function drop(i) { const t = tiles.get(i); tiles.delete(i); for (const r of t.inst) delInst(r); statics.splice(statics.indexOf(t.ground), 1); waters.splice(waters.indexOf(t.water), 1); t.water.map.destroy(); for (const s of [t.ground, t.water]) { draws.del(s.slot); s.vb.destroy(); s.ib.destroy(); } }
+let job = null;
+function stream() {
+  const mid = Math.floor(P.x / SPAN);
+  if (job) { if (job.next().done) job = null; return; }
+  if (queue.length) { const o = queue.shift(); if (Math.abs(o.index - mid) <= 9 && !tiles.has(o.index)) job = install(o); return; }
+  for (const i of tiles.keys()) if (Math.abs(i - mid) > 9) { drop(i); return; }
+  if (pending != null) return; let best = null; for (let i = mid - 8; i <= mid + 8; i++) if (!tiles.has(i) && (best == null || Math.abs(i - mid) < Math.abs(best - mid))) best = i; if (best != null) request(best);
+}
+
+// ------------------------------------------------ walker
+const P = { x: +(Q.get('x') ?? 0), y: 0, z: 0, vx: 0, vy: 0, yaw: +(Q.get('yaw') ?? -21), pitch: +(Q.get('pitch') ?? -9), eye: 0, fov: 85, tfov: 85, stride: 0, air: false, vz: 0, jump: -1, dip: 0, dv: 0 };
+const store = JSON.parse(localStorage.getItem('forest-stream') || '{}'), set = { sens: store.sens ?? 1, vol: store.vol ?? .7, inv: store.inv ?? true };
+const floorZ = (x, y) => height(x, y), EYE = 139;
+P.y = Q.has('y') ? +Q.get('y') : P.x ? center(P.x) : 0; P.z = floorZ(P.x, P.y); P.eye = P.z + EYE;
+const keys = new Set(); let menu = false, locked = false, started = false;
+addEventListener('keydown', e => {
+  if (e.code === 'Tab') { e.preventDefault(); if (started) toggleMenu(!menu); return; } if (menu) return menuKey(e);
+  if (/^(Key[WASD]|Shift|Arrow|Space)/.test(e.code)) e.preventDefault(); keys.add(e.code); if (e.code === 'Space' && !e.repeat && started) P.jump = now;
+});
+addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) keys.clear(); });
+const lock = () => { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { } };
+canvas.addEventListener('click', () => { if (started && !menu) { audio(); lock(); } });
+document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .13 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
+let wheelAcc = 0; addEventListener('wheel', e => { e.preventDefault(); if (menu || !started) return; wheelAcc += e.deltaMode ? e.deltaY * 33 : e.deltaY; while (Math.abs(wheelAcc) >= 50) { const s = Math.sign(wheelAcc); P.tfov = clamp(P.tfov + 5 * s, 30, 105); wheelAcc = Math.abs(wheelAcc) >= 100 ? wheelAcc - 100 * s : 0; } }, { passive: false });
+
+const rows = [...document.querySelectorAll('.row')]; let sel = 0;
+function draw() { rows.forEach((r, i) => { r.classList.toggle('on', i === sel); const v = [set.sens / 3, set.vol][i]; r.querySelector('b').textContent = i === 2 ? (set.inv ? 'ON' : 'OFF') : Math.round((i ? set.vol : set.sens) * 100) + '%'; if (i < 2) r.querySelector('i').style.width = v * 100 + '%'; r.setAttribute(i === 2 ? 'aria-checked' : 'aria-valuenow', i === 2 ? set.inv : Math.round((i ? set.vol : set.sens) * 100)); }); if (gain) gain.gain.value = set.vol; }
+function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { document.exitPointerLock(); keys.clear(); draw(); } else { localStorage.setItem('forest-stream', JSON.stringify(set)); lock(); } }
+function bump(d) { if (sel === 0) set.sens = clamp(+(set.sens + d).toFixed(2), .1, 3); else if (sel === 1) set.vol = clamp(+(set.vol + d).toFixed(2), 0, 1); else set.inv = !set.inv; draw(); }
+function menuKey(e) { const k = { ArrowUp: () => sel = (sel + 2) % 3, ArrowDown: () => sel = (sel + 1) % 3, ArrowRight: () => bump(.05), ArrowLeft: () => bump(-.05), Enter: () => sel === 2 && bump(0), Escape: () => toggleMenu(false) }[e.code]; if (k) { e.preventDefault(); k(); draw(); } }
+rows.forEach((r, i) => { const f = e => { sel = i; const b = r.querySelector('u'); if (b) { const q = b.getBoundingClientRect(), u = clamp((e.clientX - q.left) / q.width, 0, 1); if (i) set.vol = u; else set.sens = Math.max(.1, 3 * u); } draw(); }; r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); if (i === 2) { sel = 2; set.inv = !set.inv; draw(); } else f(e); }); r.addEventListener('pointermove', e => { if (i < 2 && e.buttons & 1) f(e); }); });
+
+// ------------------------------------------------ sound
+let ac = null, gain = null, crunch = [], lastS = 0; const fr = new Rng(326);
+function stream_() { // the river: looped noise through three bands, slowly swelling (synthesised here, no recording)
+  const n = ac.sampleRate * 7, b = ac.createBuffer(2, n, ac.sampleRate), R = new Rng(77);
+  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); let p = 0, q = 0; for (let i = 0; i < n; i++) { const w = R.f() * 2 - 1; p = .985 * p + .12 * w; q = .8 * q + .3 * w; d[i] = .55 * p + .45 * q; } for (let i = 0, f = 9000; i < f; i++) d[i] = d[i] * i / f + d[n - f + i] * (1 - i / f); }
+  const s = ac.createBufferSource(), out = ac.createGain(); out.gain.value = 0; s.buffer = b; s.loop = true; s.loopEnd = 7 - 9000 / ac.sampleRate;
+  for (const [type, f, q, g, rate, depth] of [['lowpass', 420, .5, .5, .11, .1], ['bandpass', 950, .7, .55, .23, .16], ['bandpass', 2600, .6, .3, .37, .1]]) { const k = ac.createBiquadFilter(), v = ac.createGain(), o = ac.createOscillator(), m = ac.createGain(); k.type = type; k.frequency.value = f; k.Q.value = q; v.gain.value = g; o.frequency.value = rate; m.gain.value = depth; o.connect(m).connect(v.gain); o.start(); s.connect(k).connect(v).connect(out); }
+  out.connect(gain); s.start(); return out;
+}
+let river = null, riverGain = 0;
+async function audio() { if (ac) return ac.resume(); ac = new AudioContext(); gain = ac.createGain(); gain.gain.value = set.vol; gain.connect(ac.destination); river = stream_(); const load = async n => ac.decodeAudioData(await (await fetch('data/snd/' + n)).arrayBuffer());
+  try { const g = ac.createBufferSource(); g.buffer = await load(pack ? 'Grove.flac' : 'Grove.wav'); g.loop = true; g.connect(gain); g.start(); crunch = await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => load(`Crunch${i}.wav`))); } catch (e) { console.warn('audio', e); } }
+function step(run, k = 1) { if (!crunch.length || P.z < 6) return; // wading is silent under the river
+  lastS = (lastS + fr.i(1, crunch.length - 1)) % crunch.length; const s = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(), t = ac.currentTime; s.buffer = crunch[lastS]; lp.type = 'lowpass'; lp.frequency.value = run ? 1500 : 1150; lp.Q.value = .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? .27 : .19) * k * fr.r(.85, 1.05), t + .03); s.playbackRate.value = fr.r(.82, .95); s.connect(lp).connect(g).connect(gain); s.start(); }
+
+let now = 0, auto = Q.get('auto'); // auto=walk|run|back : hands-free traverse for checks
+function walk(dt) {
+  if (Q.has('hold')) return; let f = +(keys.has('KeyW')) - +(keys.has('KeyS')), r = +(keys.has('KeyD')) - +(keys.has('KeyA')), run = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  if (auto && started) { const s = auto === 'back' ? -105 : 105; P.yaw = Math.atan2(center(P.x + s) - P.y, s) * 57.29578; P.pitch = -9; f = 1; r = 0; run = auto !== 'walk'; }
+  const a = P.yaw * Math.PI / 180, sp = run ? 476 : 228, l = Math.hypot(f, r) || 1, wx = (Math.cos(a) * f - Math.sin(a) * r) / l * sp, wy = (Math.sin(a) * f + Math.cos(a) * r) / l * sp;
+  const dx = wx - P.vx, dy = wy - P.vy, dl = Math.hypot(dx, dy), m = Math.min(dl, (P.air ? 600 : 2048) * dt); if (dl > 1e-3) { P.vx += dx / dl * m; P.vy += dy / dl * m; }
+  const go = (x, y) => { const d = Math.hypot(x - P.x, y - P.y); if (d < 1e-4 || Math.abs(y - center(x)) > 3600) return false; for (let i = Math.floor(x / SPAN - .1); i <= Math.floor(x / SPAN + .1); i++) for (const b of tiles.get(i)?.blocks || []) { const q = Math.hypot(x - b[0], y - b[1]); if (q < b[2] + 27 && q < Math.hypot(P.x - b[0], P.y - b[1])) return false; } if (P.air) { if (floorZ(x, y) > P.z + 12) return false; P.x = x; P.y = y; return true; } const s = 8, ux = (x - P.x) / d, uy = (y - P.y) / d; const rise = floorZ(P.x + ux * s, P.y + uy * s) - floorZ(P.x, P.y); if (rise > s * 1.28 && floorZ(P.x + ux * 40, P.y + uy * 40) - P.z > 32) return false; P.x = x; P.y = y; return true; };
+  if (P.vx || P.vy) { // straight ahead, else slide along the slope; keep the last side so it does not jitter
+    const q = P.side || 1, t = [0, .35 * q, -.35 * q, .7 * q, -.7 * q, 1.05 * q, -1.05 * q, 1.4 * q, -1.4 * q].find(t => { const k = Math.cos(t) * dt, s = Math.sin(t), c = Math.cos(t); return go(P.x + (P.vx * c - P.vy * s) * k, P.y + (P.vx * s + P.vy * c) * k); });
+    if (t === undefined) P.vx = P.vy = 0; else P.side = Math.sign(t);
+  }
+  const fz = floorZ(P.x, P.y); let land = 0; // Space: ~70 cm hop, buffered so a press just before landing still counts
+  if (!P.air && now - P.jump < .13 && P.jump >= 0) { P.air = true; P.vz = 360; P.jump = -1; }
+  if (P.air) { const lag = (P.eye - P.z - EYE) * Math.exp(-dt * 13); P.z += P.vz * dt - 490 * dt * dt; P.vz -= 980 * dt; if (P.z <= fz && P.vz < 0) { land = -P.vz; P.z = fz; P.air = false; P.vz = 0; P.dv = -Math.min(land, 600) * .8; } else P.z = Math.max(P.z, fz); P.eye = P.z + EYE + lag; }
+  else { P.z = fz; const ez = P.z + EYE; P.eye += (ez - P.eye) * (1 - Math.exp(-dt * 13)); P.eye = clamp(P.eye, ez - 14, ez + 14); }
+  P.dv += (-196 * P.dip - 28 * P.dv) * dt; P.dip += P.dv * dt; // knees absorb the landing
+  const v = Math.hypot(P.vx, P.vy); if (land) { P.stride = 0; step(false, 1.25); } P.stride = v > 20 && !P.air ? P.stride + v * dt : 0; const len = 75 + 41 * clamp((v - 228) / 248, 0, 1); if (P.stride >= len) { P.stride %= len; step(run); }
+  if (river) { const S = bank(P.x), near = 1 - ease(0, 1390, Math.max(P.y - S, S - width(P.x) - P.y)), c = current(Math.floor(P.x / SPAN)); riverGain += (near * near * (.39 + .32 * c.strength * ease(0, 1, 1 - Math.abs(P.x - c.bar) / 345)) - riverGain) * Math.min(1, dt * 3); river.gain.value = riverGain * 1.5; }
+}
+
+// ------------------------------------------------ targets
+const CSM = 2048, csmTex = dev.createTexture({ size: [CSM, CSM, 3], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), csmV = [0, 1, 2].map(i => csmTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
+const fog3 = [0, 1, 2].map(() => dev.createTexture({ size: [160, 90, 64], dimension: '3d', format: HDR, usage: TU.STORAGE_BINDING | TU.TEXTURE_BINDING }).createView());
+const frameU = buf(1024, BU.UNIFORM | BU.COPY_DST), viewU = Array.from({ length: NV }, () => { const b = buf(224, BU.UNIFORM | BU.COPY_DST); return { b, bg: dev.createBindGroup({ layout: L0, entries: [{ binding: 0, resource: { buffer: b } }] }) }; });
+const exB = upload(new Float32Array([5, .06]), BU.STORAGE | BU.COPY_SRC), hiB = buf(256, BU.STORAGE), exU = buf(32, BU.UNIFORM | BU.COPY_DST);
+let R = null, reset = 1, scale = +(Q.get('scale') || 1);
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), fixed = Q.get('res')?.split('x').map(Number); let w = fixed ? fixed[0] : canvas.clientWidth * dpr, h = fixed ? fixed[1] : canvas.clientHeight * dpr; const mx = +(Q.get('max') || 2560); if (w > mx) { h *= mx / w; w = mx; } w = Math.max(64, Math.floor(w * scale / 2) * 2); h = Math.max(64, Math.floor(h * scale / 2) * 2); if (R && R.w === w && R.h === h) return;
+  R?.all.forEach(t => t.destroy()); canvas.width = w; canvas.height = h; const all = [], t = (format, ww = w, hh = h) => { const x = dev.createTexture({ size: [Math.max(1, ww), Math.max(1, hh)], format, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }); all.push(x); return x.createView(); };
+  R = { w, h, all, gb: GF.map(f => t(f)), dep: t('depth32float'), ao: t('rg16float', w >> 1, h >> 1), hdr: t(HDR), taa: [t(HDR), t(HDR)], blo: [1, 2, 3, 4, 5, 6].map(i => t(HDR, w >> i, h >> i)), ldr: t('rgba8unorm') }; R.bas = t(HDR, w >> 5, h >> 5);
+  const U = { buffer: frameU }, csA = csmTex.createView({ dimension: '2d-array' }), E = { buffer: exB };
+  R.bAo = Pao.bg({ 0: U, 1: R.dep, 2: R.gb[1] });
+  R.bLight = Plight.bg({ 0: U, 1: R.gb[0], 2: R.gb[1], 3: R.gb[2], 4: R.gb[3], 5: R.dep, 6: R.ao, 7: csA, 9: cmp, 12: sky.view, 13: linW, 14: fog3[2] });
+  R.bWater = [0, 1].map(i => dev.createBindGroup({ layout: Pwater.l0, entries: Object.entries({ 0: U, 1: R.dep, 2: R.taa[1 - i], 3: textures.Ripple, 4: smpA, 7: csA, 9: cmp, 12: sky.view, 13: linW, 14: fog3[2] }).map(([b, r]) => ({ binding: +b, resource: r })) }));
+  const fg = (o, h_) => Pfog.bg({ 0: U, 1: o, 2: h_, 3: lin, 7: csA, 9: cmp }); R.bFog = [0, 1].map(i => [fg(fog3[i], fog3[1 - i]), fg(fog3[2], fog3[i])]);
+  R.bTaa = [0, 1].map(i => Ptaa.bg({ 0: U, 1: R.hdr, 2: R.taa[1 - i], 3: R.gb[3], 4: R.dep, 5: lin, 6: E })); R.bExp = [0, 1].map(i => Pexp.bg({ 0: R.taa[i], 1: { buffer: hiB }, 2: E, 3: { buffer: exU } }));
+  R.bDown = [0, 1].map(i => Pdown.bg({ 0: R.taa[i], 1: lin })); R.bD = R.blo.slice(0, 5).map(b => Pdown.bg({ 0: b, 1: lin })); R.bU = R.blo.map(b => Pup.bg({ 0: b, 1: lin })); R.bBas = Pdown.bg({ 0: R.blo[3], 1: lin });
+  R.bTone = [0, 1].map(i => Ptone.bg({ 0: U, 1: R.taa[i], 2: R.blo[0], 3: lin, 4: E, 5: R.gb[3], 6: R.bas })); R.bLeaf = Pleaf.bg({ 0: R.ldr }); reset = 1;
+}
+
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm3 = a => { const l = Math.hypot(...a); return a.map(x => x / l); };
+// ------------------------------------------------ matrices (column major). Reverse-Z infinite projection.
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+const basis = (yaw, pitch) => { const a = yaw * Math.PI / 180, b = pitch * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b); return { f: [cb * ca, cb * sa, sb], r: [-sa, ca, 0], u: [-sb * ca, -sb * sa, cb] }; };
+const persp = (b, tx, ty, jx = 0, jy = 0) => { const { f, r, u } = b; const o = new Float32Array(16); for (let i = 0; i < 3; i++) { o[i * 4] = r[i] / tx + f[i] * jx; o[i * 4 + 1] = u[i] / ty + f[i] * jy; o[i * 4 + 2] = 0; o[i * 4 + 3] = f[i]; } o[14] = 5; return o; };
+const planesOf = m => { const r = i => [m[i], m[4 + i], m[8 + i], m[12 + i]], w = r(3), P_ = []; for (const [i, s] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]]) { const a = r(i), p = i === 2 && s === 1 ? a : w.map((x, k) => x + s * a[k]); const l = Math.hypot(p[0], p[1], p[2]); P_.push(l > 1e-9 ? p.map(x => x / l) : [0, 0, 0, 1e9]); } return P_; };
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+const sunB = (() => { const f = geo.sun.d, r = norm3(cross3([0, 0, 1], f)), u = cross3(f, r); return { f, r, u }; })();
+const cas = [0, 1, 2].map(() => ({ m: null, cam: [0, 0, 0], ok: false })), splits = [700, 2000, 5650];
+function cascade(i, cam, b, tx, ty) {
+  const n = i ? splits[i - 1] * .9 : 0, f = splits[i], k = tx * tx + ty * ty, cz = Math.min(f, (f + n) / 2 * (1 + k)), rad = Math.ceil(Math.max(Math.hypot(f - cz, f * Math.sqrt(k)), Math.hypot(cz - n, n * Math.sqrt(k))) / 20) * 20;
+  const c = cam.map((v, j) => v + b.f[j] * cz), tex = 2 * rad / CSM, d3 = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2];
+  const sx = Math.round(d3(c, sunB.r) / tex) * tex, sy = Math.round(d3(c, sunB.u) / tex) * tex, sz = d3(c, sunB.f), ext = 2600 + rad, C = cas[i]; // camera-independent snapped centre
+  C.world = { sx, sy, sz, rad, ext }; C.rad = rad; C.ok = true;
+}
+const casMat = (C, cam) => { const { sx, sy, sz, rad, ext } = C.world, d3 = q => cam[0] * q[0] + cam[1] * q[1] + cam[2] * q[2], o = new Float32Array(16), { f, r, u } = sunB; for (let i = 0; i < 3; i++) { o[i * 4] = r[i] / rad; o[i * 4 + 1] = u[i] / rad; o[i * 4 + 2] = f[i] / (2 * ext); } o[12] = (d3(r) - sx) / rad; o[13] = (d3(u) - sy) / rad; o[14] = (d3(f) - sz + ext) / (2 * ext); o[15] = 1; return o; };
+
+// ------------------------------------------------ frame
+const tune = { amb: +(Q.get('amb') ?? .78), bias: +(Q.get('bias') ?? -.3), shaft: +(Q.get('shaft') ?? .92), sat: +(Q.get('sat') ?? 1), sun: +(Q.get('sun') ?? 1.25), mist: +(Q.get('mist') ?? 1.5), lod: +(Q.get('lod') ?? 1), far: 9000 }; let frame = 0, prev = null, stats = { gpu: {} };
+const ts = dev.features.has('timestamp-query') ? { q: dev.createQuerySet({ type: 'timestamp', count: 18 }), r: buf(144, BU.QUERY_RESOLVE | BU.COPY_SRC), m: buf(144, BU.MAP_READ | BU.COPY_DST), busy: false } : null; const TN = ['cull', 'shadow', 'gbuffer', 'ao', 'fog', 'light', 'taa', 'post', 'water'];
+const tw = i => ts && !ts.busy ? { timestampWrites: { querySet: ts.q, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {};
+
+function writeCull(v, planes, cam, lodK, minpx) { // main-camera relative
+  const d = new ArrayBuffer(glist.length * 256), f = new Float32Array(d), u = new Uint32Array(d);
+  glist.forEach((g, i) => { const o = i * 64; planes.forEach((p, k) => f.set(p, o + k * 4)); f.set(cam, o + 24); f[o + 27] = lodK; f.set(g.cen, o + 28); f[o + 31] = g.rad; g.lods.forEach((l, k) => f[o + 32 + k] = l[2]); u.set([g.n, g.cap, g.vis, g.arg, g.nl], o + 36); f[o + 41] = minpx; });
+  dev.queue.writeBuffer(cullU, v * glist.length * 256, d);
+}
+function cullPass(e, v, first) { e.copyBufferToBuffer(argTpl, 0, argBuf[v], 0, argTpl.size); const p = e.beginComputePass(first ? tw(0) : {}); p.setPipeline(cullP); glist.forEach((g, i) => { if (!g.n || (v && !g.sh)) return; p.setBindGroup(0, g.cbg[v], [(v * glist.length + i) * 256]); p.dispatchWorkgroups(Math.ceil(g.n / 64)); }); p.end(); }
+let tris = 0, calls = 0;
+const outside = (s, planes, cam) => planes.some(q => q[0] * ((q[0] > 0 ? s.hi[0] : s.lo[0]) - cam[0]) + q[1] * ((q[1] > 0 ? s.hi[1] : s.lo[1]) - cam[1]) + q[2] * ((q[2] > 0 ? s.hi[2] : s.lo[2]) - cam[2]) + q[3] < -8);
+function drawScene(p, v, planes, cam, lodK, depthOnly) {
+  p.setBindGroup(0, viewU[v].bg); let cur = null; const list = [];
+  for (const s of statics) { if (depthOnly && !s.sh) continue; if (outside(s, planes, cam)) continue; let dx = 0;
+    for (let k = 0; k < 3; k++) { const d = Math.max(s.lo[k] - cam[k], 0, cam[k] - s.hi[k]); dx += d * d; } dx = Math.sqrt(dx); if (s.cull && dx > s.cull) continue; let l = s.lod[0]; for (const q of s.lod) if (q[2] * lodK < dx) l = q; list.push([s, l, dx]); }
+  list.sort((a, b) => M[a[0].mat].order - M[b[0].mat].order || (a[0].mat === b[0].mat ? a[2] - b[2] : a[0].mat < b[0].mat ? -1 : 1)); p.setVertexBuffer(1, idIdx); let vb = null, ib = null;
+  const mat = n => { if (cur !== n) { cur = n; p.setPipeline(depthOnly ? M[n].s : M[n].g); p.setBindGroup(1, M[n].bg); } };
+  for (const [s, l] of list) { mat(s.mat); if (vb !== s.vb) { p.setVertexBuffer(0, vb = s.vb); p.setIndexBuffer(ib = s.ib, s.fmt); } p.setBindGroup(2, staticBG, [s.slot * 256]); p.drawIndexed(l[1], 1, l[0], s.base, 0); if (!depthOnly) { tris += l[1] / 3; calls++; } }
+  p.setVertexBuffer(0, VB); p.setIndexBuffer(IB, 'uint16');
+  for (const g of glist) { if (!g.n || (depthOnly && !g.sh)) continue; mat(g.mat); p.setBindGroup(2, g.dbg, [g.slot * 256]); for (let l = 0; l < g.nl; l++) { p.setVertexBuffer(1, visBuf[v], (g.vis + l * g.cap) * 4, g.cap * 4); p.drawIndexedIndirect(argBuf[v], (g.arg + l * 5) * 4); } }
+}
+const setView = (v, vp, vpn, pvp, cam, pcam, t, pt) => { const d = new Float32Array(56); d.set(vp); d.set(vpn, 16); d.set(pvp, 32); d.set([...cam, t, ...pcam, pt], 48); dev.queue.writeBuffer(viewU[v].b, 0, d); };
+const fsPass = (e, view, P_, bg, x = {}) => { const p = e.beginRenderPass({ colorAttachments: [{ view, loadOp: x.load || 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], ...(x.t || {}) }); p.setPipeline(P_); if (x.blend) p.setBlendConstant([x.blend, x.blend, x.blend, 1]); p.setBindGroup(0, bg); p.draw(3); p.end(); };
+
+function render(dt) {
+  resize(); if (dirtyGroups) rebuildGroups(); const cam = [P.x, P.y, P.eye + P.dip];
+  const b = basis(P.yaw, P.pitch), tx = Math.tan(P.fov * Math.PI / 360), ty = tx * R.h / R.w, ji = frame % 8 + 1, jx = (halton(ji, 2) - .5) * 2 / R.w, jy = (halton(ji, 3) - .5) * 2 / R.h;
+  const vpn = persp(b, tx, ty), vp = persp(b, tx, ty, jx, jy); if (!prev) prev = { vpn, cam, t: now, j: [0, 0] };
+  const lodK = R.w / (2 * tx) / 1.15 * tune.lod, order = frame % 4, todo = [0]; if (frame % 2 === 0 || !cas[1].ok || reset) todo.push(1); if (order === 1 || !cas[2].ok || reset) todo.push(2); // far cascades refresh at 1/2 and 1/4 rate
+  const cb = basis(P.yaw, P.pitch), ctx_ = Math.tan(Math.max(P.fov, 85) * Math.PI / 360); for (const i of todo) cascade(i, cam, cb, ctx_, ctx_ * R.h / R.w);
+  const cm = cas.map(C => casMat(C, cam)), F = new Float32Array(256); let o = 0; const put = (...a) => { F.set(a.flat(), o); o += a.flat().length; };
+  F.set(vpn, 16); F.set(prev.vpn, 32); cm.forEach((m, i) => F.set(m, 48 + i * 16)); o = 96;
+  put(cam, now, prev.cam, dt, sunDir, 1, sky.sun.map(v => v * tune.sun), splits[2], [R.w, R.h], [jx, jy], [splits[0] * .95, splits[1] * .95, 0, 0], b.f, frame, b.r, tx, b.u, ty); 
+  o = 132; for (const c of sky.sh) put(c, 0); put(sky.sh[0], 0, 5.6e-5 * tune.mist, 2e-4, 190, .9, tune.far, 0, 0, 0, tune.amb, 1.7, tune.shaft, tune.sat, prev.j, reset, .28 * clamp(1 / 60 / Math.max(dt, .004), .4, 1.5));
+  dev.queue.writeBuffer(frameU, 0, F); dev.queue.writeBuffer(exU, 0, new Float32Array([dt, frame < 4 ? 1 : 0, -4.18, -3.36, tune.bias, 1.4, .85, 0]));
+  setView(0, vp, vpn, prev.vpn, cam, prev.cam, now, prev.t); const pl = planesOf(vp), cp = {};
+  writeCull(0, pl, cam, lodK, R.w / tx * .5 / .55); for (const i of todo) { setView(i + 1, cm[i], cm[i], cm[i], cam, cam, now, now); cp[i] = planesOf(cm[i]); writeCull(i + 1, cp[i], cam, lodK * [.6, .45, .3][i], R.w / tx * .5 / 1.6); }
+  const e = dev.createCommandEncoder(); cullPass(e, 0, true); for (const i of todo) cullPass(e, i + 1);
+  todo.forEach((i, n) => { const p = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: csmV[i], depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 }, ...(n === 0 ? tw(1) : {}) }); drawScene(p, i + 1, cp[i], cam, lodK * [.6, .45, .3][i], true); p.end(); });
+  tris = calls = 0; { const p = e.beginRenderPass({ colorAttachments: R.gb.map((view, i) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] })), depthStencilAttachment: { view: R.dep, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0 }, ...tw(2) }); drawScene(p, 0, pl, cam, lodK, false); p.end(); }
+  fsPass(e, R.ao, Pao.p, R.bAo, { t: tw(3) }); const h = frame & 1;
+  { const p = e.beginComputePass(tw(4)); p.setPipeline(Pfog.p.scatter); p.setBindGroup(0, R.bFog[h][0]); p.dispatchWorkgroups(40, 23, 16); p.setPipeline(Pfog.p.integrate); p.setBindGroup(0, R.bFog[h][1]); p.dispatchWorkgroups(20, 12, 1); p.end(); }
+  fsPass(e, R.hdr, Plight.p, R.bLight, { t: tw(5) });
+  { const p = e.beginRenderPass({ colorAttachments: [{ view: R.hdr, loadOp: 'load', storeOp: 'store' }], depthStencilAttachment: { view: R.dep, depthReadOnly: true }, ...tw(8) }); p.setPipeline(Pwater.p); p.setBindGroup(0, R.bWater[h]);
+    for (const w of waters) { if (outside(w, pl, cam)) continue; p.setBindGroup(1, w.bg, [w.slot * 256]); p.setVertexBuffer(0, w.vb); p.setIndexBuffer(w.ib, 'uint32'); p.drawIndexed(w.n); tris += w.n / 3; } p.end(); }
+  fsPass(e, R.taa[h], Ptaa.p, R.bTaa[h], { t: tw(6) });
+  { const p = e.beginComputePass(); p.setBindGroup(0, R.bExp[h]); p.setPipeline(Pexp.p.hist); p.dispatchWorkgroups(20, 11); p.setPipeline(Pexp.p.solve); p.dispatchWorkgroups(1); p.end(); }
+  fsPass(e, R.blo[0], Pdown.p, R.bDown[h]); for (let i = 1; i < 6; i++) fsPass(e, R.blo[i], Pdown.p, R.bD[i - 1]); fsPass(e, R.bas, Pdown.p, R.bBas); for (let i = 5; i > 0; i--) fsPass(e, R.blo[i - 1], Pup.p, R.bU[i], { load: 'load', blend: .5 });
+  fsPass(e, R.ldr, Ptone.p, R.bTone[h], { t: tw(7) }); fsPass(e, ctx.getCurrentTexture().createView(), Pleaf.p, R.bLeaf);
+  const T_ = ts && !ts.busy; if (T_) { e.resolveQuerySet(ts.q, 0, 18, ts.r, 0); e.copyBufferToBuffer(ts.r, 0, ts.m, 0, 144); } dev.queue.submit([e.finish()]);
+  if (T_) { ts.busy = true; ts.m.mapAsync(GPUMapMode.READ).then(() => { const a = new BigUint64Array(ts.m.getMappedRange().slice(0)); ts.m.unmap(); ts.busy = false; TN.forEach((n, i) => { const v = Number(a[i * 2 + 1] - a[i * 2]) / 1e6; if (v >= 0 && v < 200) stats.gpu[n] = (stats.gpu[n] ?? v) * .9 + v * .1; }); stats.gpu.total = Number(a[15] - a[0]) / 1e6; }, () => { ts.busy = false; }); }
+  prev = { vpn, cam, t: now, j: [jx, jy] }; reset = 0; frame++;
+}
+
+// ------------------------------------------------ start
+for (let i = 0; i < need.length; i++) { say('길과 나무를 심는 중', .84 + .15 * i / need.length); if (!early.length) await new Promise(r => wake = r); for (const _ of install(early.shift())); }
+worker.onmessage = ({ data: o }) => { if (o.maps) { busy = false; for (const [i, px] of o.maps) { const t = tiles.get(i); if (t?.water?.map) flow(t.water, px); } return; } pending = null; queue.push(o); };
+let busy = false, tide = 0; function water(dt) { if ((tide += dt) < .05 || busy) return; tide %= .05; busy = true; const m = Math.floor(P.x / SPAN); worker.postMessage({ flow: [m - 1, m, m + 1], time: now }); } // 20 Hz around the walker
+let last = performance.now(), ft = []; const hud = $('#hud'); hud.hidden = !Q.has('stats');
+function tick(t) {
+  requestAnimationFrame(tick); const raw = (t - last) / 1000; last = t; const dt = clamp(raw, .001, .05); if (document.hidden) return;
+  if (!menu) { now += dt; P.fov += (P.tfov - P.fov) * (1 - Math.exp(-16 * dt)); walk(dt); water(dt); } stream(); const c0 = performance.now(); try { render(dt); } catch (e) { fail('렌더링 오류: ' + e.message); }
+  ft.push([raw * 1000, performance.now() - c0]); if (ft.length > 4000) ft.shift();
+  if (!hud.hidden && frame % 20 === 0) { const l = ft.slice(-60), f = l.reduce((a, x) => a + x[0], 0) / l.length; hud.textContent = `${(1000 / f).toFixed(0)} fps  ${f.toFixed(1)} ms  cpu ${(l.reduce((a, x) => a + x[1], 0) / l.length).toFixed(1)}\n${R.w}x${R.h}  static ${(tris / 1e6).toFixed(2)}M / ${calls}\nx ${P.x.toFixed(0)} y ${P.y.toFixed(0)} z ${P.z.toFixed(0)}  tiles ${tiles.size}\n` + Object.entries(stats.gpu).map(([k, v]) => k + ' ' + v.toFixed(2)).join('  '); }
+}
+requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); say('', 1); started = true; $('#load').hidden = true; $('#hint').hidden = false; if (pack) sharpen();
+window.forest = { more, sky, waters, statics, get glist() { return glist; }, P, set, tune, stats, errors, ft, tiles, keys, get ready() { return !more.left && frame > 90; }, get frame() { return frame; }, reset() { reset = 1; ft.length = 0; }, floorZ, center, walk, setAuto(a) { auto = a; }, setTime(t) { now = t; }, groups: () => glist.length, adapter: adapter.info };

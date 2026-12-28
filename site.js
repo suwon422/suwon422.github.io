@@ -28,12 +28,52 @@ function renderHome(main) {
   document.fonts.load('800 100px "Pretendard Variable"', SITE.name).then(fit, fit)
   fit()
 
-  if (PROJECTS.length === 0) return
-  main.append(el('section', { class: 'grid' }, ...PROJECTS.map((project) =>
-    el('a', { class: 'card', href: pageOf(project) },
-      el('img', { src: project.thumb, alt: '', loading: 'lazy' }),
-      el('h2', {}, project.title),
-      meta(project)))))
+  for (const topic of TOPICS) {
+    const works = PROJECTS.filter((project) => project.topic === topic.name)
+    if (works.length === 0) continue
+    main.append(el('section', { class: 'topic', style: `--color: ${topic.color}` }, el('h2', {}, el('span', {}, topic.name))),
+      ...works.map((project) => work(project, topic)))
+  }
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) reveal()
+}
+
+// 작품 하나 = 화면 하나. 사진이 화면 가득 커진 다음 제목이 올라온다.
+function work(project, topic) {
+  const url = project.play ?? pageOf(project)
+  return el('section', { class: 'work', style: `--color: ${topic.color}` },
+    el('div', { class: 'pin' },
+      el('a', { class: 'shot', href: url, tabindex: '-1', 'aria-hidden': 'true' }, el('img', { src: project.thumb, alt: '' })),
+      el('div', { class: 'info', style: `--color: ${project.color}` },
+        el('div', {}, meta(project), el('h1', {}, project.title)),
+        el('div', {}, el('p', {}, project.summary),
+          project.play ? el('p', { class: 'meta' }, 'PC의 Chrome이나 Edge에서 열려요.') : '',
+          button('들어가기', url)))))
+}
+
+// 스크롤한 만큼 조금씩 나타나게 한다. --in: 화면에 들어온 정도, --up: 제목이 올라온 정도 (0~1)
+function reveal() {
+  const clamp = (x) => Math.min(1, Math.max(0, x))
+  const items = [...document.querySelectorAll('.topic, .work')].map((node) => ({ node, now: [0, 0] }))
+  let running = false
+  const tick = () => {
+    running = false
+    for (const item of items) {
+      const top = item.node.getBoundingClientRect().top / innerHeight
+      const goal = item.node.classList.contains('topic') ? [clamp((0.95 - top) / 0.75), 0] : [clamp((0.85 - top) / 1.15), clamp((-top - 0.3) / 0.4)]
+      if (goal.every((x, i) => x === item.now[i])) continue
+      // 휠이 뚝뚝 끊겨 움직여도 부드럽게 따라간다.
+      item.now = item.now.map((x, i) => Math.abs(goal[i] - x) < 0.001 ? goal[i] : x + (goal[i] - x) * 0.16)
+      item.node.style.setProperty('--in', item.now[0])
+      item.node.style.setProperty('--up', item.now[1])
+      running = true
+    }
+    if (running) requestAnimationFrame(tick)
+  }
+  const start = () => { if (!running) { running = true; requestAnimationFrame(tick) } }
+  document.documentElement.classList.add('motion')
+  addEventListener('scroll', start, { passive: true })
+  addEventListener('resize', start)
+  start()
 }
 
 function renderProject(main) {

@@ -8,29 +8,47 @@ const SITE = {
   ],
 }
 
-// 작품을 넣으면 첫 화면 아래에 목록이 생긴다. 위에 적은 작품이 먼저 나온다.
+// 주제. 첫 화면에서 아래로 내리면 이 순서대로 나온다. color는 바탕색 (흰 글자가 읽히는 진한 색)
+const TOPICS = [
+  { name: '숲', color: '#17402c' },
+]
+
+// 작품을 넣으면 그 주제 아래에 하나씩 나온다. 위에 적은 작품이 먼저 나온다.
 //
 // 꼭 필요한 값
 //   id       주소에 쓰는 영문 이름 (겹치면 안 됨)
 //   title, kind, date, summary
-//   thumb    16:9 이미지
+//   topic    TOPICS에 적은 주제 이름
+//   thumb    16:9 이미지 (화면 가득 커지므로 가로 1920 이상)
 //   color    작품 페이지 바탕색. 흰 글자가 읽히는 진한 색으로
 //
 // 보여 줄 것 (있는 것만 쓰면 되고, 여러 개를 같이 써도 된다)
-//   play     웹에서 실행되는 데모 폴더         'projects/mygame/'
+//   play     웹에서 실행되는 데모 폴더         'projects/mygame/' (첫 화면에서 바로 열린다)
 //   model    3D 모델 .glb 파일                'projects/robot/robot.glb'
 //   video    유튜브 영상 ID                   'dQw4w9WgXcQ'
 //   images   이미지 목록                      ['projects/robot/1.jpg']
 //   links    버튼 목록                        [{ label: '다운로드', url: 'https://...' }]
 const PROJECTS = [
-  // {
-  //   id: 'robot',
-  //   title: '로봇',
-  //   kind: '3D 모델',
-  //   date: '2026.12',
-  //   summary: '작품 설명',
-  //   thumb: 'thumbs/robot.jpg',
-  //   color: '#1d3b6f',
-  //   model: 'projects/robot/robot.glb',
-  // },
+  {
+    id: 'forest-path',
+    topic: '숲',
+    title: '숲길',
+    kind: '걸어 다니는 3D 숲',
+    date: '2026.12',
+    summary: '비 온 뒤 햇살이 드는 온대 숲길. 앞뒤로 끝없이 이어집니다.',
+    thumb: 'thumbs/forest-path.jpg',
+    color: '#17402c',
+    play: 'projects/forest-path/',
+  },
+  {
+    id: 'forest-stream',
+    topic: '숲',
+    title: '물가 숲',
+    kind: '걸어 다니는 3D 숲',
+    date: '2026.12',
+    summary: '맑은 개울을 따라 걷는 숲. 물이 돌에 부딪혀 갈라지고 거품이 입니다.',
+    thumb: 'thumbs/forest-stream.jpg',
+    color: '#1d3f4a',
+    play: 'projects/forest-stream/',
+  },
 ]
