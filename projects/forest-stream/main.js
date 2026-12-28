@@ -204,8 +204,9 @@ function* install(o) { // spread uploads over frames
   const w = t.water = { ...up(o.water), slot: draws.put(drawData(o.water)), lo: o.water.lo, hi: o.water.lo.map((v, k) => v + o.water.ps[k] + 9), n: o.water.ib.byteLength / 4 };
   w.map = dev.createTexture({ size: [81, 107], format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST }); flow(w, new Uint8Array(81 * 107 * 4).map((_, i) => i % 4 < 2 ? 128 : 0));
   w.bg = dev.createBindGroup({ layout: Pwater.l1, entries: [{ binding: 0, resource: { buffer: draws.b, size: 48 } }, { binding: 1, resource: w.map.createView() }, { binding: 2, resource: calm }] }); waters.push(w); yield;
-  let b = 0; for (const [k, a] of o.items) { const [mesh, mat, cull, sh] = k.split('|'), c = +cull || 1e9; for (let i = 11; i < a.length; i += 12) a[i] = c; t.inst.push(addInst(group(mesh, mat, sh === '1'), a)); if ((b += a.byteLength) > 4e5) { b = 0; yield; } }
+  let b = 0; for (const [k, a] of o.items) { const [mesh, mat, cull, sh] = k.split('|'), c = +cull || 1e9; for (let i = 11; i < a.length; i += 12) a[i] = reach(c, a[i - 1]); t.inst.push(addInst(group(mesh, mat, sh === '1'), a)); if ((b += a.byteLength) > 4e5) { b = 0; yield; } }
 }
+const reach = (c, r) => c === 2070 || c === 3100 ? c + (r < .3 ? (1 - r / .3) * (7600 - c) : 0) : c; // three plants in ten stay in sight, fewer and fewer up to 76 m, so far slopes are not bare
 const flow = (w, px) => dev.queue.writeTexture({ texture: w.map }, px, { bytesPerRow: 81 * 4 }, [81, 107]);
 function drop(i) { const t = tiles.get(i); tiles.delete(i); for (const r of t.inst) delInst(r); statics.splice(statics.indexOf(t.ground), 1); waters.splice(waters.indexOf(t.water), 1); t.water.map.destroy(); for (const s of [t.ground, t.water]) { draws.del(s.slot); s.vb.destroy(); s.ib.destroy(); } }
 let job = null;
@@ -224,37 +225,60 @@ const floorZ = (x, y) => height(x, y), EYE = 139;
 P.y = Q.has('y') ? +Q.get('y') : P.x ? center(P.x) : 0; P.z = floorZ(P.x, P.y); P.eye = P.z + EYE;
 const keys = new Set(); let menu = false, locked = false, started = false;
 addEventListener('keydown', e => {
-  if (e.code === 'Tab') { e.preventDefault(); if (started) toggleMenu(!menu); return; } if (menu) return menuKey(e);
+  if (e.code === 'Tab' || e.code === 'Escape') { e.preventDefault(); if (started && !e.repeat) toggleMenu(!menu); return; } if (menu) return menuKey(e);
   if (/^(Key[WASD]|Shift|Arrow|Space)/.test(e.code)) e.preventDefault(); keys.add(e.code); if (e.code === 'Space' && !e.repeat && started) P.jump = now;
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
-document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) keys.clear(); });
-const lock = () => { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { } };
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) { keys.clear(); if (started && !menu) toggleMenu(true); } }); // Esc frees the mouse without a key event
+const lock = again => { try { canvas.requestPointerLock()?.catch?.(() => { if (!again) setTimeout(() => menu || lock(true), 1300); }); } catch { } }; // browsers refuse for about a second after Esc
 canvas.addEventListener('click', () => { if (started && !menu) { audio(); lock(); } });
 document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .13 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
 let wheelAcc = 0; addEventListener('wheel', e => { e.preventDefault(); if (menu || !started) return; wheelAcc += e.deltaMode ? e.deltaY * 33 : e.deltaY; while (Math.abs(wheelAcc) >= 50) { const s = Math.sign(wheelAcc); P.tfov = clamp(P.tfov + 5 * s, 30, 105); wheelAcc = Math.abs(wheelAcc) >= 100 ? wheelAcc - 100 * s : 0; } }, { passive: false });
 
 const rows = [...document.querySelectorAll('.row')]; let sel = 0;
-function draw() { rows.forEach((r, i) => { r.classList.toggle('on', i === sel); const v = [set.sens / 3, set.vol][i]; r.querySelector('b').textContent = i === 2 ? (set.inv ? 'ON' : 'OFF') : Math.round((i ? set.vol : set.sens) * 100) + '%'; if (i < 2) r.querySelector('i').style.width = v * 100 + '%'; r.setAttribute(i === 2 ? 'aria-checked' : 'aria-valuenow', i === 2 ? set.inv : Math.round((i ? set.vol : set.sens) * 100)); }); if (gain) gain.gain.value = set.vol; }
-function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { document.exitPointerLock(); keys.clear(); draw(); } else { localStorage.setItem('forest-stream', JSON.stringify(set)); lock(); } }
-function bump(d) { if (sel === 0) set.sens = clamp(+(set.sens + d).toFixed(2), .1, 3); else if (sel === 1) set.vol = clamp(+(set.vol + d).toFixed(2), 0, 1); else set.inv = !set.inv; draw(); }
-function menuKey(e) { const k = { ArrowUp: () => sel = (sel + 2) % 3, ArrowDown: () => sel = (sel + 1) % 3, ArrowRight: () => bump(.05), ArrowLeft: () => bump(-.05), Enter: () => sel === 2 && bump(0), Escape: () => toggleMenu(false) }[e.code]; if (k) { e.preventDefault(); k(); draw(); } }
-rows.forEach((r, i) => { const f = e => { sel = i; const b = r.querySelector('u'); if (b) { const q = b.getBoundingClientRect(), u = clamp((e.clientX - q.left) / q.width, 0, 1); if (i) set.vol = u; else set.sens = Math.max(.1, 3 * u); } draw(); }; r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); if (i === 2) { sel = 2; set.inv = !set.inv; draw(); } else f(e); }); r.addEventListener('pointermove', e => { if (i < 2 && e.buttons & 1) f(e); }); });
+const save = () => localStorage.setItem('forest-stream', JSON.stringify(set));
+const slide = { sens: u => set.sens = clamp(+(3 * u).toFixed(2), .1, 3), vol: u => set.vol = clamp(+u.toFixed(2), 0, 1) }; // 0..1 along the field
+const act = {
+  resume() { toggleMenu(false); audio(); },
+  exit() { save(); if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back(); else location.href = '../../'; }, // back() keeps the place on the page they came from
+  inv() { set.inv = !set.inv; },
+};
+function draw() {
+  rows.forEach((r, i) => { const k = r.dataset.k; r.classList.toggle('on', i === sel); if (k === 'inv') r.setAttribute('aria-checked', set.inv); if (!slide[k]) return;
+    const p = Math.round(set[k] * 100); r.querySelector('b').textContent = p + '%'; r.querySelector('i').style.width = p / (k === 'sens' ? 3 : 1) + '%'; r.setAttribute('aria-valuenow', p); });
+  if (gain) gain.gain.value = set.vol;
+}
+function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { sel = 0; document.exitPointerLock(); keys.clear(); draw(); } else { save(); lock(); } }
+function menuKey(e) {
+  const k = rows[sel].dataset.k, nudge = d => slide[k]?.(k === 'sens' ? (set.sens + d) / 3 : set.vol + d);
+  const f = { ArrowUp: () => sel = (sel + rows.length - 1) % rows.length, ArrowDown: () => sel = (sel + 1) % rows.length, ArrowRight: () => nudge(.05), ArrowLeft: () => nudge(-.05), Enter: () => act[k]?.() }[e.code]; if (f) { e.preventDefault(); f(); draw(); }
+}
+rows.forEach((r, i) => {
+  const k = r.dataset.k, f = e => { const q = r.querySelector('u').getBoundingClientRect(); slide[k](clamp((e.clientX - q.left) / q.width, 0, 1)); draw(); };
+  r.addEventListener('pointerenter', () => { sel = i; draw(); });
+  if (slide[k]) { r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); f(e); }); r.addEventListener('pointermove', e => { if (e.buttons & 1) f(e); }); }
+  else r.addEventListener('click', () => { act[k](); draw(); });
+});
 
 // ------------------------------------------------ sound
 let ac = null, gain = null, crunch = [], lastS = 0; const fr = new Rng(326);
-function stream_() { // the river: looped noise through three bands, slowly swelling (synthesised here, no recording)
-  const n = ac.sampleRate * 7, b = ac.createBuffer(2, n, ac.sampleRate), R = new Rng(77);
-  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); let p = 0, q = 0; for (let i = 0; i < n; i++) { const w = R.f() * 2 - 1; p = .985 * p + .12 * w; q = .8 * q + .3 * w; d[i] = .55 * p + .45 * q; } for (let i = 0, f = 9000; i < f; i++) d[i] = d[i] * i / f + d[n - f + i] * (1 - i / f); }
-  const s = ac.createBufferSource(), out = ac.createGain(); out.gain.value = 0; s.buffer = b; s.loop = true; s.loopEnd = 7 - 9000 / ac.sampleRate;
-  for (const [type, f, q, g, rate, depth] of [['lowpass', 420, .5, .5, .11, .1], ['bandpass', 950, .7, .55, .23, .16], ['bandpass', 2600, .6, .3, .37, .1]]) { const k = ac.createBiquadFilter(), v = ac.createGain(), o = ac.createOscillator(), m = ac.createGain(); k.type = type; k.frequency.value = f; k.Q.value = q; v.gain.value = g; o.frequency.value = rate; m.gain.value = depth; o.connect(m).connect(v.gain); o.start(); s.connect(k).connect(v).connect(out); }
-  out.connect(gain); s.start(); return out;
+function brook(c) { // a small stream: a faint hush under many little bubbles, each a short rising chirp (synthesised here, no recording)
+  const sr = c.sampleRate, n = sr * 12, b = c.createBuffer(2, n, sr), L = b.getChannelData(0), Q_ = b.getChannelData(1), R = new Rng(77);
+  for (const d of [L, Q_]) { let p = 0, q = 0; for (let i = -4000; i < n; i++) { p += .09 * (R.f() * 2 - 1 - p); q += .012 * (p - q); if (i >= 0) d[i] = (p - q) * .05; } for (let i = 0; i < 9000; i++) { const t = i / 9000; d[i] = d[i] * t + d[n - 9000 + i] * (1 - t); } }
+  for (let k = 0; k < 12 * 70; k++) {
+    const f = 330 * Math.pow(6, R.f()), T = R.r(5, 14) / f, g = .055 * Math.pow(R.f(), 3) + .004, up = R.r(.02, .22), pan = R.f(), at = Math.floor(R.f() * n), m = Math.floor(T * 6 * sr); let ph = 0;
+    for (let i = 0; i < m; i++) { const t = i / sr; ph += 6.28319 * f * (1 + up * t / T) / sr; const v = g * Math.min(1, t / (T * .25)) * Math.exp(-t / T) * Math.sin(ph), j = (at + i) % (n - 9000); L[j] += v * (1 - pan); Q_[j] += v * pan; }
+  }
+  return b;
 }
+function stream_() { const s = ac.createBufferSource(), out = ac.createGain(); out.gain.value = 0; s.buffer = water_ = brook(ac); s.loop = true; s.loopEnd = 12 - 9000 / ac.sampleRate; s.connect(out).connect(gain); s.start(); return out; }
+function splash(run, k) { const s = ac.createBufferSource(), g = ac.createGain(), t = ac.currentTime; s.buffer = water_; s.playbackRate.value = fr.r(.6, .8); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? 3.4 : 2.4) * k, t + .05); g.gain.setTargetAtTime(0, t + .09, .09); s.connect(g).connect(gain); s.start(t, fr.r(0, 10)); s.stop(t + .7); }
+let water_ = null;
 let river = null, riverGain = 0;
 async function audio() { if (ac) return ac.resume(); ac = new AudioContext(); gain = ac.createGain(); gain.gain.value = set.vol; gain.connect(ac.destination); river = stream_(); const load = async n => ac.decodeAudioData(await (await fetch('data/snd/' + n)).arrayBuffer());
   try { const g = ac.createBufferSource(); g.buffer = await load(pack ? 'Grove.flac' : 'Grove.wav'); g.loop = true; g.connect(gain); g.start(); crunch = await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => load(`Crunch${i}.wav`))); } catch (e) { console.warn('audio', e); } }
-function step(run, k = 1) { if (!crunch.length || P.z < 6) return; // wading is silent under the river
-  lastS = (lastS + fr.i(1, crunch.length - 1)) % crunch.length; const s = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(), t = ac.currentTime; s.buffer = crunch[lastS]; lp.type = 'lowpass'; lp.frequency.value = run ? 1500 : 1150; lp.Q.value = .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? .27 : .19) * k * fr.r(.85, 1.05), t + .03); s.playbackRate.value = fr.r(.82, .95); s.connect(lp).connect(g).connect(gain); s.start(); }
+function step(run, k = 1) { if (!crunch.length) return; if (P.z < 6) return splash(run, k);
+  lastS = (lastS + fr.i(1, crunch.length - 1)) % crunch.length; const s = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(), t = ac.currentTime; s.buffer = crunch[lastS]; lp.type = 'lowpass'; lp.frequency.value = run ? 1900 : 1600; lp.Q.value = .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((run ? .75 : .55) * k * fr.r(.85, 1.05), t + .03); s.playbackRate.value = fr.r(.82, .95); s.connect(lp).connect(g).connect(gain); s.start(); }
 
 let now = 0, auto = Q.get('auto'); // auto=walk|run|back : hands-free traverse for checks
 function walk(dt) {
@@ -273,7 +297,7 @@ function walk(dt) {
   else { P.z = fz; const ez = P.z + EYE; P.eye += (ez - P.eye) * (1 - Math.exp(-dt * 13)); P.eye = clamp(P.eye, ez - 14, ez + 14); }
   P.dv += (-196 * P.dip - 28 * P.dv) * dt; P.dip += P.dv * dt; // knees absorb the landing
   const v = Math.hypot(P.vx, P.vy); if (land) { P.stride = 0; step(false, 1.25); } P.stride = v > 20 && !P.air ? P.stride + v * dt : 0; const len = 75 + 41 * clamp((v - 228) / 248, 0, 1); if (P.stride >= len) { P.stride %= len; step(run); }
-  if (river) { const S = bank(P.x), near = 1 - ease(0, 1390, Math.max(P.y - S, S - width(P.x) - P.y)), c = current(Math.floor(P.x / SPAN)); riverGain += (near * near * (.39 + .32 * c.strength * ease(0, 1, 1 - Math.abs(P.x - c.bar) / 345)) - riverGain) * Math.min(1, dt * 3); river.gain.value = riverGain * 1.5; }
+  if (river) { const S = bank(P.x), near = 1 - ease(0, 1390, Math.max(P.y - S, S - width(P.x) - P.y)), c = current(Math.floor(P.x / SPAN)); riverGain += (near * near * (.39 + .32 * c.strength * ease(0, 1, 1 - Math.abs(P.x - c.bar) / 345)) - riverGain) * Math.min(1, dt * 3); river.gain.value = riverGain * 3; }
 }
 
 // ------------------------------------------------ targets
@@ -381,4 +405,4 @@ function tick(t) {
   if (!hud.hidden && frame % 20 === 0) { const l = ft.slice(-60), f = l.reduce((a, x) => a + x[0], 0) / l.length; hud.textContent = `${(1000 / f).toFixed(0)} fps  ${f.toFixed(1)} ms  cpu ${(l.reduce((a, x) => a + x[1], 0) / l.length).toFixed(1)}\n${R.w}x${R.h}  static ${(tris / 1e6).toFixed(2)}M / ${calls}\nx ${P.x.toFixed(0)} y ${P.y.toFixed(0)} z ${P.z.toFixed(0)}  tiles ${tiles.size}\n` + Object.entries(stats.gpu).map(([k, v]) => k + ' ' + v.toFixed(2)).join('  '); }
 }
 requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); say('', 1); started = true; $('#load').hidden = true; $('#hint').hidden = false; if (pack) sharpen();
-window.forest = { more, sky, waters, statics, get glist() { return glist; }, P, set, tune, stats, errors, ft, tiles, keys, get ready() { return !more.left && frame > 90; }, get frame() { return frame; }, reset() { reset = 1; ft.length = 0; }, floorZ, center, walk, setAuto(a) { auto = a; }, setTime(t) { now = t; }, groups: () => glist.length, adapter: adapter.info };
+window.forest = { more, brook, sky, waters, statics, get glist() { return glist; }, P, set, tune, stats, errors, ft, tiles, keys, get ready() { return !more.left && frame > 90; }, get frame() { return frame; }, reset() { reset = 1; ft.length = 0; }, floorZ, center, walk, setAuto(a) { auto = a; }, setTime(t) { now = t; }, groups: () => glist.length, adapter: adapter.info };

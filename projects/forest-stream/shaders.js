@@ -63,7 +63,8 @@ fn rot(q:vec4f,v:vec3f)->vec3f{let t=2.*cross(q.xyz,v);return v+q.w*t+cross(q.xy
   let s=vec3f(I.sx,I.syz);let ms=max(abs(s.x),max(abs(s.y),abs(s.z)));
   let c=I.p+rot(vec4f(I.qx,I.qyzw),P_.cen*s)-P_.cam;let r=P_.rad*ms+6.;let d=length(c);
   // Unreal fades instances out across the last 550 cm of the cull range; hashing the edge does the same job here
-  if(d>I.cull-I.rnd*min(550.,I.cull*.3)){return;}
+  var far=I.cull;if(far>1e5&&far<1e6){far-=1e5;if(d<1650.+I.rnd*700.){return;}}
+  if(d>far-I.rnd*min(550.,far*.3)){return;}
   if(r*P_.minpx<d){return;}
   for(var k=0u;k<6u;k++){if(dot(P_.planes[k].xyz,c)+P_.planes[k].w<-r){return;}}
   var l=0u;let e=max(d-r,1.);

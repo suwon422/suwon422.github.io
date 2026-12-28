@@ -240,22 +240,40 @@ const floorZ = (x, y) => { let z = ground.at(x, y, 2); const f = flights.get(Mat
 P.y = Q.has('y') ? +Q.get('y') : P.x ? center(P.x) : 0; P.z = floorZ(P.x, P.y); P.eye = P.z + 142;
 const keys = new Set(); let menu = false, locked = false, started = false;
 addEventListener('keydown', e => {
-  if (e.code === 'Tab') { e.preventDefault(); if (started) toggleMenu(!menu); return; } if (menu) return menuKey(e);
+  if (e.code === 'Tab' || e.code === 'Escape') { e.preventDefault(); if (started && !e.repeat) toggleMenu(!menu); return; } if (menu) return menuKey(e);
   if (/^(Key[WASD]|Shift|Arrow|Space)/.test(e.code)) e.preventDefault(); keys.add(e.code); if (e.code === 'Space' && !e.repeat && started) P.jump = now;
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
-document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) keys.clear(); });
-const lock = () => { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { } };
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; $('#hint').hidden = locked || menu || !started; if (!locked) { keys.clear(); if (started && !menu) toggleMenu(true); } }); // Esc frees the mouse without a key event
+const lock = again => { try { canvas.requestPointerLock()?.catch?.(() => { if (!again) setTimeout(() => menu || lock(true), 1300); }); } catch { } }; // browsers refuse for about a second after Esc
 canvas.addEventListener('click', () => { if (started && !menu) { audio(); lock(); } });
 document.addEventListener('mousemove', e => { if (menu || !started || !(locked || e.buttons & 1)) return; const k = Math.min(1, P.fov / 85) * .13 * set.sens; P.yaw += e.movementX * k; P.pitch = clamp(P.pitch + (set.inv ? -1 : 1) * e.movementY * k, -85, 85); });
 let wheelAcc = 0; addEventListener('wheel', e => { e.preventDefault(); if (menu || !started) return; wheelAcc += e.deltaMode ? e.deltaY * 33 : e.deltaY; while (Math.abs(wheelAcc) >= 50) { const s = Math.sign(wheelAcc); P.tfov = clamp(P.tfov + 5 * s, 30, 105); wheelAcc = Math.abs(wheelAcc) >= 100 ? wheelAcc - 100 * s : 0; } }, { passive: false });
 
 const rows = [...document.querySelectorAll('.row')]; let sel = 0;
-function draw() { rows.forEach((r, i) => { r.classList.toggle('on', i === sel); const v = [set.sens / 3, set.vol][i]; r.querySelector('b').textContent = i === 2 ? (set.inv ? 'ON' : 'OFF') : Math.round((i ? set.vol : set.sens) * 100) + '%'; if (i < 2) r.querySelector('i').style.width = v * 100 + '%'; r.setAttribute(i === 2 ? 'aria-checked' : 'aria-valuenow', i === 2 ? set.inv : Math.round((i ? set.vol : set.sens) * 100)); }); if (gain) gain.gain.value = set.vol; }
-function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { document.exitPointerLock(); keys.clear(); draw(); } else { localStorage.setItem('forest731', JSON.stringify(set)); lock(); } }
-function bump(d) { if (sel === 0) set.sens = clamp(+(set.sens + d).toFixed(2), .1, 3); else if (sel === 1) set.vol = clamp(+(set.vol + d).toFixed(2), 0, 1); else set.inv = !set.inv; draw(); }
-function menuKey(e) { const k = { ArrowUp: () => sel = (sel + 2) % 3, ArrowDown: () => sel = (sel + 1) % 3, ArrowRight: () => bump(.05), ArrowLeft: () => bump(-.05), Enter: () => sel === 2 && bump(0), Escape: () => toggleMenu(false) }[e.code]; if (k) { e.preventDefault(); k(); draw(); } }
-rows.forEach((r, i) => { const f = e => { sel = i; const b = r.querySelector('u'); if (b) { const q = b.getBoundingClientRect(), u = clamp((e.clientX - q.left) / q.width, 0, 1); if (i) set.vol = u; else set.sens = Math.max(.1, 3 * u); } draw(); }; r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); if (i === 2) { sel = 2; set.inv = !set.inv; draw(); } else f(e); }); r.addEventListener('pointermove', e => { if (i < 2 && e.buttons & 1) f(e); }); });
+const save = () => localStorage.setItem('forest731', JSON.stringify(set));
+const slide = { sens: u => set.sens = clamp(+(3 * u).toFixed(2), .1, 3), vol: u => set.vol = clamp(+u.toFixed(2), 0, 1) }; // 0..1 along the field
+const act = {
+  resume() { toggleMenu(false); audio(); },
+  exit() { save(); if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back(); else location.href = '../../'; }, // back() keeps the place on the page they came from
+  inv() { set.inv = !set.inv; },
+};
+function draw() {
+  rows.forEach((r, i) => { const k = r.dataset.k; r.classList.toggle('on', i === sel); if (k === 'inv') r.setAttribute('aria-checked', set.inv); if (!slide[k]) return;
+    const p = Math.round(set[k] * 100); r.querySelector('b').textContent = p + '%'; r.querySelector('i').style.width = p / (k === 'sens' ? 3 : 1) + '%'; r.setAttribute('aria-valuenow', p); });
+  if (gain) gain.gain.value = set.vol;
+}
+function toggleMenu(v) { menu = v; $('#menu').hidden = !v; $('#hint').hidden = v || locked; if (v) { sel = 0; document.exitPointerLock(); keys.clear(); draw(); } else { save(); lock(); } }
+function menuKey(e) {
+  const k = rows[sel].dataset.k, nudge = d => slide[k]?.(k === 'sens' ? (set.sens + d) / 3 : set.vol + d);
+  const f = { ArrowUp: () => sel = (sel + rows.length - 1) % rows.length, ArrowDown: () => sel = (sel + 1) % rows.length, ArrowRight: () => nudge(.05), ArrowLeft: () => nudge(-.05), Enter: () => act[k]?.() }[e.code]; if (f) { e.preventDefault(); f(); draw(); }
+}
+rows.forEach((r, i) => {
+  const k = r.dataset.k, f = e => { const q = r.querySelector('u').getBoundingClientRect(); slide[k](clamp((e.clientX - q.left) / q.width, 0, 1)); draw(); };
+  r.addEventListener('pointerenter', () => { sel = i; draw(); });
+  if (slide[k]) { r.addEventListener('pointerdown', e => { r.setPointerCapture(e.pointerId); f(e); }); r.addEventListener('pointermove', e => { if (e.buttons & 1) f(e); }); }
+  else r.addEventListener('click', () => { act[k](); draw(); });
+});
 
 // ------------------------------------------------ sound
 let ac = null, gain = null, crunch = [], lastS = 0; const fr = new Rng(326);

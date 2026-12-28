@@ -65,8 +65,8 @@ export function plant(Index) {
   const X0 = Index * SPAN, cur = current(Index), { bar, strength } = cur, R = new Rng(Math.imul(Index, 2654435761) + 943);
   const H = (x, y) => height(x, y, cur), out = { index: Index, items: new Map(), ground: null, water: null, mask: null, blocks: [] };
   // C++ call arguments are evaluated right to left by MSVC: the angle is drawn first, then the scale, then the mesh
-  const put = (mesh, x, y, z, s, yaw, roll = 0) => {
-    if (typeof s === 'number') s = [s, s, s]; const [mat, cull, sh] = rules(mesh, s[0]), k = mesh + '|' + mat + '|' + cull + '|' + sh;
+  const put = (mesh, x, y, z, s, yaw, roll = 0, far = 0) => {
+    if (typeof s === 'number') s = [s, s, s]; const [mat, near, sh] = rules(mesh, s[0]), cull = far || near, k = mesh + '|' + mat + '|' + cull + '|' + sh;
     let a = out.items.get(k); if (!a) out.items.set(k, a = []); a.push([x, y, z, ...rotator(0, yaw, roll), ...s]);
   };
   const tuft = (x, y, z, s, a) => put('SM_Tuft' + abs(trunc(x + y)) % 7, x, y, z, s, a), grass = () => 'SM_Part_' + String(R.i(6, 10)).padStart(3, '0');
@@ -166,6 +166,16 @@ export function plant(Index) {
         const S = R.r(.14, .34) * (.85 + .47 * E), Az = A + j * 47, r = Az * PI / 180, dx = -sin(r) * 31 * S, dy = cos(r) * 31 * S;
         put('SM_dry_branches_medium_01_' + i % 3, B, C, Z + .28, [S, S, S * .81], Az, -atan2(trailZ(B + dx, C + dy) - trailZ(B - dx, C - dy), 62 * S) * 180 / PI);
       } else { const S = R.r(.008, .046) * (.74 + .87 * E); rock(B, C, Z - S * 12, S); }
+    }
+  }
+  // not in the original: bushes and big tufts on the slopes past its undergrowth, few and cheap, seen from afar. Own random sequence.
+  // Cull 107600 = only drawn between about 20 m and 76 m (see CULL): stands in for the grass that has ended by then.
+  const F = new Rng(Math.imul(Index, 40503) + 5171);
+  for (let i = 0; i < 230; i++) {
+    const near = i < 110, X = X0 + F.r(0, 1200), D = near ? F.r(0, 1300) : 1250 + 3900 * F.f() ** 1.3, Y = i % 2 ? center(X) + D + (near ? 210 : 0) : bank(X) - width(X) - D - (near ? 60 : -250), cull = near ? 107600 : 7601, kind = i % 5, S = F.r(.8, 1.35);
+    for (let j = 0; j < 4; j++) {
+      const B = X + F.r(-170, 170), C = Y + F.r(-150, 150), a = F.r(0, 360), s = S * F.r(.7, 1.3), Z = H(B, C); if (Z < 20 || abs(C - center(B)) < 150) continue;
+      if (kind < 2) put('SM_SmallLeaves', B, C, Z + 18 * s, [s, s, s * .9], a, 0, cull); else if (kind === 2) put('SM_Part_012', B, C, Z - 7, s * 1.9, a, 0, cull); else put('SM_Tuft' + F.i(0, 6), B, C, Z - 3, s * 2, a, 0, cull);
     }
   }
   return finish(out);
