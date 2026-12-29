@@ -123,7 +123,10 @@ export const look = (eye, to) => {                                              
   return new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1]);
 };
 
-export function makeView(canvas, low, lean = low) {                             // lean: about half the ground triangles, for the game version
+// a page with its own materials: any number of them, and springs whose wire stays round while the coil is squeezed (high byte of mat: height above the middle of the wire, 16 mm full scale)
+const ownParts = n => PART_VS.replace('mats[18]', `mats[${n * 2}]`).replace('int(mat) * 2', 'int(mat & 255u) * 2').replace('box.xyz + pos * box.w, 1.', 'box.xyz + pos * box.w + vec3(0., 0., wire * (1. / k - 1.)), 1.')
+  .replace('void main() {', 'void main() {\n  float k = length(model[2].xyz), wire = mat > 255u ? (float(mat >> 8) - 128.) / 127. * .016 : 0.;').replace('dot(m[2], m[2])', '(mat > 255u ? k : k * k)');
+export function makeView(canvas, low, lean = low, own = MATS) {                             // lean: about half the ground triangles, for the game version
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
   if (!gl) throw Error('This browser does not support WebGL2.');
   const program = (vs, fs) => {
@@ -135,7 +138,8 @@ export function makeView(canvas, low, lean = low) {                             
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error('Shader error: ' + (gl.getShaderInfoLog(p[gl.VERTEX_SHADER]) || gl.getShaderInfoLog(p[gl.FRAGMENT_SHADER]) || gl.getProgramInfoLog(p)));
     const u = { p }; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n); } return u;
   };
-  const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], [PART_VS, PART_FS], [PART_VS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
+  const partVS = own === MATS ? PART_VS : ownParts(own.length);
+  const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], [partVS, PART_FS], [partVS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
 
   // ---- textures
   const layers = (unit, fmt, filter) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, fmt, LT, LT, LEVELS); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, filter); return unit; };
@@ -182,7 +186,7 @@ export function makeView(canvas, low, lean = low) {                             
     }
   })().catch(e => { packs.delete(url); throw e; })).get(url);
 
-  const mats = new Float32Array(72); MATS.forEach(([r, g, b, m, k, w], i) => { const d = 1 - .38 * w; mats.set([r * d, g * d, b * d, m, Math.min(1, k * (1 + .5 * w)), 0, 0, 0], i * 8); });    // the scan the wear came from is constant
+  const mats = new Float32Array(own.length * 8); own.forEach(([r, g, b, m, k, w], i) => { const d = 1 - .38 * w; mats.set([r * d, g * d, b * d, m, Math.min(1, k * (1 + .5 * w)), 0, 0, 0], i * 8); });    // the scan the wear came from is constant
   gl.useProgram(part.p); gl.uniform4fv(part.mats, mats); gl.useProgram(lineP.p); gl.uniform3fv(lineP.tints, LINES.flat().map(v => v / 255));
   gl.useProgram(ground.p); for (const [n, u] of [['height', H], ['grad', GR], ['masks', AU], ['cavity', CV], ['gravelC', 5], ['soilC', 6], ['gravelN', 7], ['soilN', 8]]) gl.uniform1i(ground[n], u);
   gl.useProgram(groundDark.p); gl.uniform1i(groundDark.height, H); for (const u of [ground, part]) { gl.useProgram(u.p); gl.uniform1i(u.shadowMap, SM); }

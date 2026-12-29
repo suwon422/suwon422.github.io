@@ -74,4 +74,15 @@ const PROJECTS = [
     color: '#1d3a57',
     play: 'projects/suspension-game/',
   },
+  {
+    id: 'rock-buggy',
+    topic: '서스펜션',
+    title: '락 버기',
+    kind: '운전하는 3D 차량',
+    date: '2026.12',
+    summary: '직접 모델링한 4링크 락 버기로 바위밭과 산길을 달립니다. 네 바퀴 조향과 디퍼렌셜 잠금을 지원합니다.',
+    thumb: 'thumbs/rock-buggy.jpg',
+    color: '#1d3a57',
+    play: 'projects/rock-buggy/',
+  },
 ]
