@@ -64,14 +64,14 @@ const PROJECTS = [
     play: 'projects/suspension-lab/',
   },
   {
-    id: 'suspension-drive',
+    id: 'suspension-game',
     topic: '서스펜션',
-    title: '서스펜션 드라이브',
+    title: '서스펜션 게임',
     kind: '운전하는 3D 게임판',
     date: '2026.12',
     summary: '실험장을 게임용으로 가볍게 줄인 버전. 서스펜션을 골라 바로 달립니다.',
-    thumb: 'thumbs/suspension-drive.jpg',
+    thumb: 'thumbs/suspension-game.jpg',
     color: '#1d3a57',
-    play: 'projects/suspension-drive/',
+    play: 'projects/suspension-game/',
   },
 ]
