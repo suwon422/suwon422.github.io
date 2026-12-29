@@ -123,7 +123,7 @@ export const look = (eye, to) => {                                              
   return new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1]);
 };
 
-export function makeView(canvas, low) {
+export function makeView(canvas, low, lean = low) {                             // lean: about half the ground triangles, for the game version
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
   if (!gl) throw Error('이 브라우저는 WebGL2를 지원하지 않습니다.');
   const program = (vs, fs) => {
@@ -154,7 +154,7 @@ export function makeView(canvas, low) {
   const images = base => Promise.all(['gravel_c', 'soil_c', 'gravel_n', 'soil_n'].map((n, i) => image(5 + i, base + n + '.webp')));
 
   // ---- ground mesh: nested rings of Q x Q cells, cut in blocks for culling
-  const Q = low ? 256 : 384, SNAP = low ? 4 : 8, B = Q / 4, blocks = [], V = [], I = [];
+  const Q = lean ? 256 : 384, SNAP = lean ? 4 : 8, B = Q / 4, blocks = [], V = [], I = [];
   for (let L = 0; L < LEVELS - (low ? 1 : 0); ++L) {
     const top = LEVELS - (low ? 2 : 1), id = new Int32Array((Q + 1) * (Q + 1)).fill(-1);
     const vert = (i, j) => { const e = L < top && (i === 0 || j === 0 || i === Q || j === Q); if (e) { if (i === 0 || i === Q) j &= ~1; if (j === 0 || j === Q) i &= ~1; } const k = j * (Q + 1) + i; if (id[k] < 0) { id[k] = V.length / 4; V.push(i - Q / 2, j - Q / 2, L, +e); } return id[k]; };
@@ -218,7 +218,7 @@ export function makeView(canvas, low) {
       // ---- shadows: 0 the car, 1 the ground around it
       const cas = new Float32Array(32), car = [f.car[0] - eye[0], f.car[1] - eye[1], f.car[2] - eye[2]]; gl.viewport(0, 0, size, size); gl.enable(gl.POLYGON_OFFSET_FILL);
       for (const c of [0, 1]) {
-        const R = c ? (low ? 15 : 23) : 3.1, D = c ? 60 : 9, st = 2 * R / size, wx = Math.round(dot(f.car, sr) / st) * st - dot(eye, sr), wy = Math.round(dot(f.car, su) / st) * st - dot(eye, su), wz = dot(car, S);
+        const R = c ? (lean ? 15 : 23) : 3.1, D = c ? 60 : 9, st = 2 * R / size, wx = Math.round(dot(f.car, sr) / st) * st - dot(eye, sr), wy = Math.round(dot(f.car, su) / st) * st - dot(eye, su), wz = dot(car, S);
         const v = new Float32Array([sr[0], su[0], S[0], 0, sr[1], su[1], S[1], 0, sr[2], su[2], S[2], 0, -wx, -wy, -wz, 1]), p = new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -1 / D, 0, 0, 0, 0, 1]);
         for (let k = 0; k < 4; ++k) { cas[c * 16 + k * 4] = .5 * v[k * 4] / R + (k === 3 ? .5 : 0); cas[c * 16 + k * 4 + 1] = .5 * v[k * 4 + 1] / R + (k === 3 ? .5 : 0); cas[c * 16 + k * 4 + 2] = -.5 * v[k * 4 + 2] / D + (k === 3 ? .5 : 0); cas[c * 16 + k * 4 + 3] = k === 3 ? 1 : 0; }
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb[c]); gl.clear(gl.DEPTH_BUFFER_BIT); gl.polygonOffset(c ? 2 : 1.5, c ? 3 : 3);
