@@ -126,7 +126,15 @@ export const look = (eye, to) => {                                              
 // a page with its own materials: any number of them, and springs whose wire stays round while the coil is squeezed (high byte of mat: height above the middle of the wire, 16 mm full scale)
 const ownParts = n => PART_VS.replace('mats[18]', `mats[${n * 2}]`).replace('int(mat) * 2', 'int(mat & 255u) * 2').replace('box.xyz + pos * box.w, 1.', 'box.xyz + pos * box.w + vec3(0., 0., wire * (1. / k - 1.)), 1.')
   .replace('void main() {', 'void main() {\n  float k = length(model[2].xyz), wire = mat > 255u ? (float(mat >> 8) - 128.) / 127. * .016 : 0.;').replace('dot(m[2], m[2])', '(mat > 255u ? k : k * k)');
-export function makeView(canvas, low, lean = low, own = MATS) {                             // lean: about half the ground triangles, for the game version
+// dress: GLSL of `void dress(int mat, vec3 p, inout vec4 colourMetal, inout float rough, inout float alpha)`, p in the part's own metres. Parts are then two-sided, and those marked clear are blended over the picture
+const dressedVS = vs => vs.replace('void main() {', 'flat out int kind; out vec3 spot;\nvoid main() {\n  kind = int(mat & 255u); spot = box.xyz + pos * box.w;'), dressedFS = dress => HEAD + COMMON + `
+in vec3 rel, nor, spot; flat in vec4 tint; flat in vec2 surf; flat in int kind; out vec4 o;
+${dress}
+void main() {
+  vec3 n = normalize(gl_FrontFacing ? nor : -nor); vec4 c = tint; float r = surf.x, a = 1.; dress(kind, spot, c, r, a);
+  if (a < 1.) a = mix(a, 1., pow(1. - abs(dot(n, normalize(rel))), 5.)); o = vec4(film(light(rel, n, c.rgb, c.a, r, .04, 1.)), a);
+}`;
+export function makeView(canvas, low, lean = low, own = MATS, dress = null) {                             // lean: about half the ground triangles, for the game version
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
   if (!gl) throw Error('This browser does not support WebGL2.');
   const program = (vs, fs) => {
@@ -138,8 +146,8 @@ export function makeView(canvas, low, lean = low, own = MATS) {                 
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error('Shader error: ' + (gl.getShaderInfoLog(p[gl.VERTEX_SHADER]) || gl.getShaderInfoLog(p[gl.FRAGMENT_SHADER]) || gl.getProgramInfoLog(p)));
     const u = { p }; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n); } return u;
   };
-  const partVS = own === MATS ? PART_VS : ownParts(own.length);
-  const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], [partVS, PART_FS], [partVS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
+  const partVS = own === MATS ? PART_VS : ownParts(own.length), shown = dress ? [dressedVS(partVS), dressedFS(dress)] : [partVS, PART_FS];
+  const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], shown, [partVS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
 
   // ---- textures
   const layers = (unit, fmt, filter) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, fmt, LT, LT, LEVELS); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, filter); return unit; };
@@ -205,16 +213,16 @@ export function makeView(canvas, low, lean = low, own = MATS) {                 
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
       for (const [u, f, t, d] of [[H, gl.RG, gl.FLOAT, heights], [GR, gl.RGBA, gl.HALF_FLOAT, grads], [AU, gl.RGBA, gl.UNSIGNED_BYTE, masks], [CV, gl.RG, gl.HALF_FLOAT, cavity]]) if (d) { gl.activeTexture(gl.TEXTURE0 + u); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, L, n, n, 1, f, t, d); }
     },
-    // f: {w, h, eye, to, tan (half vertical), car, kind, relief, rough, parts: [{mesh, m (Float32Array 16, eye relative)}], lines, lineCount}
+    // f: {w, h, eye, to, tan (half vertical), car, kind, relief, rough, parts: [{mesh, m (Float32Array 16, eye relative), clear}], view (instead of to), lines, lineCount}
     draw(f) {
-      const { eye } = f, cx = Math.round(f.car[0] / SNAP) * SNAP, cy = Math.round(f.car[1] / SNAP) * SNAP, view = look(eye, f.to), asp = f.w / f.h, zn = .06, zf = 4200, proj = new Float32Array([1 / (f.tan * asp), 0, 0, 0, 0, 1 / f.tan, 0, 0, 0, 0, -(zf + zn) / (zf - zn), -1, 0, 0, -2 * zf * zn / (zf - zn), 0]);
+      const { eye } = f, cx = Math.round(f.car[0] / SNAP) * SNAP, cy = Math.round(f.car[1] / SNAP) * SNAP, view = f.view ?? look(eye, f.to), asp = f.w / f.h, zn = .06, zf = 4200, proj = new Float32Array([1 / (f.tan * asp), 0, 0, 0, 0, 1 / f.tan, 0, 0, 0, 0, -(zf + zn) / (zf - zn), -1, 0, 0, -2 * zf * zn / (zf - zn), 0]);
       const shift = [cx - eye[0], cy - eye[1], -eye[2]], mod = (a, m) => a - m * Math.floor(a / m), base = [mod(cx / CELL, 4096), mod(cy / CELL, 4096)]; stats.draws = stats.tris = 0;
       const z0 = Math.min(0, zlo[0] * f.relief + zlo[1] * f.rough) - .5 + shift[2], z1 = Math.max(0, zhi[0] * f.relief + zhi[1] * f.rough) + .5 + shift[2];
       const setGround = (u, v, p) => { gl.useProgram(u.p); gl.uniformMatrix4fv(u.view, false, v); gl.uniformMatrix4fv(u.proj, false, p); gl.uniform2iv(u.base, base); gl.uniform2f(u.scale, f.relief, f.rough); gl.uniform3fv(u.shift, shift); gl.bindVertexArray(gvao); };
       const setParts = (u, v, p) => { gl.useProgram(u.p); gl.uniformMatrix4fv(u.view, false, v); gl.uniformMatrix4fv(u.proj, false, p); };
-      const drawParts = u => {
-        for (const { mesh, m } of f.parts) {
-          const g = meshes.get(mesh); if (!g) continue;
+      const drawParts = (u, glass = false) => {
+        for (const { mesh, m, clear = false } of f.parts) {
+          const g = meshes.get(mesh); if (!g || clear !== glass) continue;
           const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
           gl.frontFace(det < 0 ? gl.CW : gl.CCW); gl.uniformMatrix4fv(u.model, false, m); gl.uniform4fv(u.box, g.box); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.n, gl.UNSIGNED_SHORT, 0); ++stats.draws; stats.tris += g.n / 3;
         } gl.frontFace(gl.CCW);
@@ -232,7 +240,7 @@ export function makeView(canvas, low, lean = low, own = MATS) {                 
       gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, f.w, f.h); gl.clear(gl.DEPTH_BUFFER_BIT);
       // ---- picture
       const seen = .8; for (const u of [ground, part, skyP]) { gl.useProgram(u.p); gl.uniform1f(u.seen, seen); if (u.cascade) { gl.uniformMatrix4fv(u.cascade, false, cas); gl.uniform2f(u.texel, 1 / size, 1 / size); } }
-      setParts(part, view, proj); drawParts(part);
+      setParts(part, view, proj); if (dress) gl.disable(gl.CULL_FACE); drawParts(part); gl.enable(gl.CULL_FACE);
       setGround(ground, view, proj); gl.uniform4f(ground.look, LOOK.asphalt[f.kind], LOOK.gravel[f.kind], LOOK.grid[f.kind], LOOK.lines[f.kind]); gl.uniform2f(ground.home, mod(cx, 512), mod(cy, 512)); gl.uniform1f(ground.lane, mod(cx, 9));
       const tx = .8 * cx - .6 * cy, ty = .6 * cx + .8 * cy; gl.uniform2fv(ground.off, [cx * .42, cy * .42, cx * .294, cy * .294, tx * .02691, ty * .02691, tx * .3159, ty * .3159].map(v => mod(v, 1)));
       const planes = [[1 / (f.tan * asp), 0], [-1 / (f.tan * asp), 0], [0, 1 / f.tan], [0, -1 / f.tan]].map(([a, b]) => [0, 1, 2].map(i => a * view[i * 4] + b * view[i * 4 + 1] - view[i * 4 + 2]));
@@ -242,6 +250,7 @@ export function makeView(canvas, low, lean = low, own = MATS) {                 
         gl.drawElements(gl.TRIANGLES, b.n, gl.UNSIGNED_INT, b.first * 4); ++stats.draws; stats.tris += b.n / 3;
       }
       gl.bindVertexArray(empty); gl.useProgram(skyP.p); gl.uniformMatrix4fv(skyP.view, false, view); gl.uniform2f(skyP.lens, f.tan * asp, f.tan); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true); gl.depthFunc(gl.LESS);
+      if (dress) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); setParts(part, view, proj); drawParts(part, true); gl.depthMask(true); gl.disable(gl.BLEND); }
       if (f.lineCount) {
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.useProgram(lineP.p); gl.uniformMatrix4fv(lineP.view, false, view); gl.uniformMatrix4fv(lineP.proj, false, proj); gl.uniform2f(lineP.px, 2 * f.dpr / f.w, 2 * f.dpr / f.h);
         gl.bindVertexArray(lvao); gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.lineCount); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);

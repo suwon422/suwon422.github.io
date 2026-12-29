@@ -85,4 +85,15 @@ const PROJECTS = [
     color: '#1d3a57',
     play: 'projects/rock-buggy/',
   },
+  {
+    id: 'prerunner',
+    topic: '서스펜션',
+    title: '프리러너',
+    kind: '운전하는 3D 차량',
+    date: '2026.12',
+    summary: '녹슨 쿠페를 개조한 사막 경주차. 앞 더블 위시본, 뒤 3링크 서스펜션으로 험지를 달립니다.',
+    thumb: 'thumbs/prerunner.jpg',
+    color: '#1d3a57',
+    play: 'projects/prerunner/',
+  },
 ]
