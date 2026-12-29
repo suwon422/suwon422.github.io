@@ -1,43 +1,35 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>서스펜션 게임</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Suspension Game</title>
 <link rel="icon" href="data:,"><link rel="modulepreload" href="../suspension-lab/render.js">
+<link rel="stylesheet" href="../blender-ui/ui.css">
 <style>
-:root{--active:#ffab42;--edge:#414349;--muted:#bcc0c5;--t:max(10px,env(safe-area-inset-top));--l:max(10px,env(safe-area-inset-left));--r:max(16px,env(safe-area-inset-right));--b:max(16px,env(safe-area-inset-bottom))}
+:root{--active:#a8f56b;--edge:#414349;--muted:#bcc0c5;--t:max(10px,env(safe-area-inset-top));--l:max(10px,env(safe-area-inset-left));--r:max(10px,env(safe-area-inset-right));--b:max(16px,env(safe-area-inset-bottom))}
 html,body{margin:0;height:100%;background:#171819;overflow:hidden;color:#e1e2e4;font:15px/1.4 "Segoe UI","Malgun Gothic",sans-serif;overscroll-behavior:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0;touch-action:none}[hidden]{display:none!important}
 button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--active);outline-offset:1px}
 #load{position:fixed;inset:0;z-index:9;display:grid;place-content:center;justify-items:start;gap:10px;background:#171819;padding:20px}#load h1{font-weight:600;font-size:15px;margin:0}#msg{margin:0;min-height:1.4em;color:var(--muted)}
 #bar{width:min(320px,80vw);height:4px;border-radius:2px;background:#2b2c2e;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--active)}.err #bar{display:none}.err #msg{color:#ffb59c;max-width:min(520px,86vw)}#load a{color:var(--muted);margin-top:8px}
-#top{position:fixed;z-index:2;top:var(--t);left:var(--l);display:flex;gap:6px}#top>*{min-height:34px;padding:0 14px;display:grid;place-items:center;border-radius:17px;background:#161b1da8;border:1px solid #fff3;color:#fff;text-decoration:none;font-size:15px;box-sizing:border-box}
-#menu{position:fixed;top:calc(var(--t) + 42px);left:var(--l);width:min(360px,calc(100vw - 20px));max-height:calc(100dvh - 72px);box-sizing:border-box;overflow:auto;padding:10px 12px;background:#191a1de0;border:1px solid var(--edge);border-radius:8px;scrollbar-width:thin;scrollbar-color:#55585e transparent;user-select:none}.bare #menu{display:none}
-.pick{display:grid;grid-template-columns:40px 30px 1fr 30px;align-items:center;gap:4px;margin:2px 0}.pick span,.slide{color:var(--muted);font-size:14px}.pick b{text-align:center;font-weight:600}
-#menu button{min-height:32px;padding:2px 4px;border-radius:4px;background:#2b2d31;font-size:14px}#menu .pick button{font-size:17px;line-height:1}#menu button:hover{background:#3a3d43}#menu button[aria-pressed=true]{background:var(--active);color:#1d1405}
-#menu p{margin:3px 0 8px;color:var(--muted);font-size:14px;min-height:2.8em}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:6px}
-.slide{display:grid;grid-template-columns:84px 1fr 68px;align-items:center;gap:8px;height:28px}.slide output{text-align:right;color:#e1e2e4;font-variant-numeric:tabular-nums;white-space:nowrap}
-input[type=range]{appearance:none;width:100%;height:20px;margin:0;background:none;cursor:pointer;touch-action:pan-y}
-input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--active) var(--k,0),#0d0e10 0)}input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#f2f2f2}
-input::-moz-range-track{height:4px;border-radius:2px;background:#0d0e10}input::-moz-range-progress{height:4px;border-radius:2px;background:var(--active)}input::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#f2f2f2}
-#dash{position:fixed;right:calc(var(--r) + 12px);bottom:var(--b);text-align:right;pointer-events:none;text-shadow:0 2px 6px #000c;white-space:pre;font-variant-numeric:tabular-nums}#speed{font-size:64px;font-weight:700;line-height:1}#gear{font-size:14px;min-height:1.4em}
-#help{position:fixed;left:50%;bottom:var(--b);transform:translateX(-50%);display:flex;gap:12px;white-space:nowrap;pointer-events:none;font-size:14px;text-shadow:0 1px 2px #000}kbd{font:14px/16px Consolas,monospace;background:#0007;border-radius:4px;padding:0 6px;margin-right:4px}.bare #help{display:none}
+#top{position:fixed;z-index:2;top:var(--t);left:var(--l);display:flex;gap:6px}#top>*{min-height:34px;padding:0 14px;display:grid;place-items:center;border-radius:6px;background:#1c1c1ce0;border:1px solid #fff3;color:#fff;text-decoration:none;font-size:15px;box-sizing:border-box}
+#dash{position:fixed;right:calc(var(--r) + 340px);bottom:var(--b);text-align:right;pointer-events:none;text-shadow:0 2px 6px #000c;white-space:pre;font-variant-numeric:tabular-nums}#speed{font-size:64px;font-weight:700;line-height:1}#gear{font-size:14px;min-height:1.4em}
+#help{position:fixed;left:50%;bottom:var(--b);transform:translateX(-50%);display:flex;gap:12px;white-space:nowrap;pointer-events:none;font-size:14px;text-shadow:0 1px 2px #000}kbd{font:14px/16px Consolas,monospace;background:#0007;border-radius:4px;padding:0 6px;margin-right:4px}.bare #help{display:none}.bare #dash{right:calc(var(--r) + 16px)}
 #note{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:#191a1d;border:1px solid var(--edge);border-radius:8px;padding:8px 14px;color:#ffb59c}
 #controls{display:none}@media(max-width:1000px){#help{display:none}}
 @media(pointer:coarse){
- #help{display:none}#top>*{min-height:40px;border-radius:20px}#menu{top:calc(var(--t) + 48px);max-height:calc(100dvh - 68px)}#menu button{min-height:38px}.pick{grid-template-columns:34px 44px 1fr 44px}.slide{height:36px}input[type=range]{height:34px}#menu p{min-height:0}
- #dash{right:var(--r);bottom:auto;top:var(--t)}#speed{font-size:38px}
+ #help{display:none}#top>*{min-height:40px}
+ #dash,.bare #dash{right:var(--r);bottom:auto;top:var(--t)}#speed{font-size:38px}
  #controls{display:block;position:fixed;inset:0;pointer-events:none;user-select:none;-webkit-user-select:none}
  #controls button,#stick{position:absolute;border:1px solid #fff5;border-radius:50%;background:#161b1d66;color:#fff;box-sizing:border-box}#controls button{pointer-events:auto;touch-action:none;width:64px;height:64px;font-size:14px;padding:0;right:var(--r)}
  #hand{bottom:var(--b)}#cam{bottom:calc(var(--b) + 74px)}#fix{bottom:calc(var(--b) + 148px)}
  #stick{display:grid;place-items:center;left:max(86px,14%);bottom:16%;width:104px;height:104px;transform:translate(-50%,-50%);opacity:.7}#stick:not([style]){transform:translate(-50%,0)}#stick i{width:42px;height:42px;background:#fff8;border-radius:50%}
 }
 @media(pointer:coarse) and (max-width:600px){body:not(.bare) #stick{display:none}}
-.mine h2{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;margin:0 0 2px}.mine h2 button{min-height:26px;padding:2px 12px;border-radius:4px;background:#2b2d31;font-size:13px;font-weight:400}.mine h2 button:hover{background:#3a3d43}#menu .mine p{margin:-3px 0 5px;min-height:0;font-size:13px}.mine .slide{color:#e1e2e4}
 </style></head><body>
-<canvas tabindex="0" aria-label="서스펜션 게임 화면"></canvas>
-<div id="controls"><div id="stick"><i></i></div><button id="fix">복구</button><button id="cam">카메라</button><button id="hand">핸드<br>브레이크</button></div>
+<canvas tabindex="0" aria-label="Suspension Game view"></canvas>
+<div id="controls"><div id="stick"><i></i></div><button id="fix">Recover</button><button id="cam">Camera</button><button id="hand">Hand<br>brake</button></div>
 <div id="dash"><div id="speed"></div><div id="gear"></div></div>
-<div id="help"><span><kbd>WASD</kbd>운전</span><span><kbd>Space</kbd>핸드브레이크</span><span><kbd>C</kbd>시점</span><span>드래그 회전</span><span>휠 확대</span><span><kbd>T</kbd>느리게</span><span><kbd>R</kbd>복구</span><span><kbd>H</kbd>메뉴</span></div>
-<nav id="top"><a href="../../">나가기</a><button id="open" aria-controls="menu">메뉴</button></nav><div id="menu"></div>
+<div id="help"><span><kbd>WASD</kbd>Drive</span><span><kbd>Space</kbd>Handbrake</span><span><kbd>C</kbd>Camera</span><span>Drag to orbit</span><span>Wheel to zoom</span><span><kbd>T</kbd>Slow Motion</span><span><kbd>R</kbd>Recover</span><span><kbd>H</kbd>Menu</span></div>
+<nav id="top"><a href="../../">Exit</a><button id="open" aria-controls="ui">Menu</button></nav><div id="ui"></div>
 <div id="note" role="status" hidden></div>
-<div id="load"><h1>서스펜션 게임</h1><p id="msg" role="status">그래픽 장치를 확인하는 중</p><div id="bar"><i></i></div><a href="../../">나가기</a></div>
+<div id="load"><h1>Suspension Game</h1><p id="msg" role="status">Checking graphics</p><div id="bar"><i></i></div><a href="../../">Exit</a></div>
 <script type="module" src="game.js"></script></body></html>

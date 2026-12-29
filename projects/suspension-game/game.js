@@ -1,41 +1,42 @@
 import { makeView } from '../suspension-lab/render.js';
+import { sidebar, keyTaken } from '../blender-ui/ui.js';
 
 // The game version (v0.3) of the suspension lab. Renderer, parts, textures and the ground worker are those of ../suspension-lab/.
 // ---------------------------------------------------------------- names, from the Unreal version
 const KINDS = [
-  ['DW', '더블 위시본', 'Double Wishbone', '위아래 암 길이 차이로 캠버를 조절. 롤할 때 바깥 타이어를 세워 줌', 3],
-  ['PR', '푸시로드 위시본', 'Pushrod Wishbone', '위시본과 같은 바퀴 궤적. 로커로 스프링을 안쪽에 눕혀 눌릴수록 단단해짐', 3],
-  ['MP', '맥퍼슨 스트럿', 'MacPherson Strut', '윗암 대신 스트럿이 방향을 잡음. 간단하고 넓지만 롤 때 캠버 보정이 약함', 3],
-  ['TA', '트레일링 암', 'Trailing Arm', '차체 옆축으로 회전. 캠버와 토가 안 변하는 대신 롤하면 바퀴도 같이 기움', 3],
-  ['LA', '리딩 암', 'Leading Arm', '앞에서 뒤로 뻗지 않고 앞으로 뻗은 암. 제동 때 앞이 들리려 함', 1],
-  ['DT', '더블 트레일링', 'Double Trailing Arm', '짧은 평행 암 두 개. 비틀에 쓰인 형식. 스트로크가 짧고 캠버 변화 없음', 1],
-  ['ST', '세미 트레일링', 'Semi-Trailing Arm', '비스듬한 축으로 회전. 눌리면 캠버와 토인이 같이 생김', 2],
-  ['SA', '스윙 액슬', 'Swing Axle', '반축이 통째로 스윙. 캠버 변화가 가장 큼. 들리면 바퀴가 안으로 말림', 3],
-  ['TB', '트윈 I빔', 'Twin I-Beam', '긴 I빔 두 개가 교차. 스윙 액슬보다 완만하지만 캠버와 토가 움직임', 1],
-  ['ML', '멀티링크 5', 'Multi-Link (5)', '링크 5개로 캠버, 토, 궤적을 따로 설계. 눌리면 약한 토인', 2],
-  ['PH', '리지드 3링크+파나르', 'Solid Axle 3-Link + Panhard', '좌우가 한 축. 파나르 로드 때문에 상하로 움직이면 축이 옆으로 조금 밀림', 3],
-  ['FL', '리지드 4링크', 'Solid Axle 4-Link', '윗링크 두 개를 모아 옆힘까지 받음. 좌우 비틀림이 크고 파나르가 필요 없음', 3],
-  ['LS', '리지드 판스프링', 'Solid Axle Leaf Spring', '판스프링이 스프링이자 링크. 튼튼하고 단순하지만 축이 무거움', 3],
-  ['TW', '토션 빔', 'Twist Beam', '두 트레일링 암을 비틀리는 빔으로 연결. 독립과 리지드의 중간', 2],
-  ['DD', '드디옹 (와트)', 'De Dion (Watt)', '바퀴는 한 축으로 묶고 디퍼렌셜은 차체에. 가벼운 리지드. 와트 링크로 직선 이동', 2],
+  ['DW', 'Double Wishbone', 'Unequal upper and lower arms set the camber. Keeps the outer tyre upright in roll', 3],
+  ['PR', 'Pushrod Wishbone', 'Same wheel path as a wishbone. A rocker lays the spring inboard, stiffer as it compresses', 3],
+  ['MP', 'MacPherson Strut', 'A strut replaces the upper arm. Simple and roomy, but weak camber control in roll', 3],
+  ['TA', 'Trailing Arm', 'Swings on a crosswise axis. Camber and toe stay fixed, but the wheels lean with the body', 3],
+  ['LA', 'Leading Arm', 'The arm reaches forward to the wheel. The nose tends to lift under braking', 1],
+  ['DT', 'Double Trailing Arm', 'Two short parallel arms, as on the Beetle. Short travel, no camber change', 1],
+  ['ST', 'Semi-Trailing Arm', 'Swings on a slanted axis. Compression adds camber and toe-in together', 2],
+  ['SA', 'Swing Axle', 'The whole half shaft swings. Largest camber change, the wheel tucks under when it lifts', 3],
+  ['TB', 'Twin I-Beam', 'Two long crossed beams. Gentler than a swing axle, but camber and toe still move', 1],
+  ['ML', 'Multi-Link (5)', 'Five links set camber, toe and path separately. Slight toe-in under compression', 2],
+  ['PH', 'Solid 3-Link + Panhard', 'Both wheels share one axle. The Panhard rod shifts it slightly sideways as it moves', 3],
+  ['FL', 'Solid 4-Link', 'Two angled upper links also take side force. Lots of twist, no Panhard rod needed', 3],
+  ['LS', 'Solid Leaf Spring', 'The leaf is both spring and link. Tough and simple, but a heavy axle', 3],
+  ['TW', 'Twist Beam', 'Two trailing arms joined by a beam that twists. Halfway between independent and solid', 2],
+  ['DD', 'De Dion (Watt)', 'One axle ties the wheels, the diff stays on the body. Lighter solid axle, moves straight', 2],
 ];
-const FRONT = 1, REAR = 2, MAPS = ['시험장', '도로', '흙길', '바위밭', '산악'], LAB = '../suspension-lab/';
-const VIEWS = [['추적', [.1, 0, .35], 0, -14, 6.4, 0], ['비스듬히', [.1, 0, .25], 28, -15, 6.6, 0], ['앞 왼쪽 바퀴', [1.3, .55, -.12], 128, -8, 2.3, 1], ['앞 축', [1.35, 0, -.05], 166, -10, 3.3, 1], ['뒤 왼쪽 바퀴', [-1.35, .55, -.12], 52, -8, 2.3, 1], ['뒤 축', [-1.4, 0, -.05], -14, -10, 3.3, 1], ['옆', [0, 0, -.05], 90, -3, 5.2, 1], ['위', [0, 0, 0], 0, -88, 6, 1], ['아래', [0, 0, -.1], 25, 9, 3.6, 1]];
+const FRONT = 1, REAR = 2, MAPS = ['Proving Ground', 'Road', 'Dirt Trail', 'Rock Field', 'Mountain'], LAB = '../suspension-lab/';
+const VIEWS = [['Chase', [.1, 0, .35], 0, -14, 6.4, 0], ['Three-Quarter', [.1, 0, .25], 28, -15, 6.6, 0], ['Front Left Wheel', [1.3, .55, -.12], 128, -8, 2.3, 1], ['Front Axle', [1.35, 0, -.05], 166, -10, 3.3, 1], ['Rear Left Wheel', [-1.35, .55, -.12], 52, -8, 2.3, 1], ['Rear Axle', [-1.4, 0, -.05], -14, -10, 3.3, 1], ['Side', [0, 0, -.05], 90, -3, 5.2, 1], ['Top', [0, 0, 0], 0, -88, 6, 1], ['Below', [0, 0, -.1], 25, 9, 3.6, 1]];
 
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), rad = Math.PI / 180;
-const DIALS = [['다운포스', 'down', 0, 100, '빠를수록 차를 땅에 꾹 누름'], ['안 뒤집힘', 'level', 0, 100, '기울거나 튕겨 올라도 똑바로 세움'], ['조향 민감도', 'steer', 50, 300, '핸들이 더 빨리, 더 확 꺾임'], ['엔진 파워', 'power', 30, 300, '더 세게 튀어 나감'], ['접지력', 'grip', 30, 250, '타이어가 땅에 더 달라붙음. 낮추면 빙판']], REST = { down: 0, level: 0, steer: 1, power: 1, grip: 1 };      // five overrides, not physics: Dials.h
+const DIALS = [['Downforce', 'down', 0, 100, 'Presses the car down harder the faster it goes'], ['Stay Upright', 'level', 0, 100, 'Keeps the car level when it tips or jumps'], ['Steering', 'steer', 50, 300, 'Steers faster and further'], ['Engine Power', 'power', 30, 300, 'Pulls away harder'], ['Grip', 'grip', 30, 250, 'Tyres stick harder. Low values feel like ice']], REST = { down: 0, level: 0, steer: 1, power: 1, grip: 1 };      // five overrides, not physics: Dials.h
 const S = { f: 0, r: 9, ...REST }, U = { map: 2, rough: 1, relief: 1, stone: .5, speed: 25, time: 1, pilot: false, menu: true, view: 0 };
 const canvas = $('canvas'), coarse = matchMedia('(pointer:coarse)').matches, low = Q.has('low') ? Q.get('low') !== '0' : coarse;
 const die = e => { console.error(e); $('#load').hidden = false; $('#load').classList.add('err'); $('#msg').textContent = e.message ?? e; };
 const bar = (t, k) => { $('#msg').textContent = t; $('#bar i').style.width = k * 100 + '%'; };
 
 // ---------------------------------------------------------------- physics module and its workers
-bar('물리 불러오는 중', .05);
+bar('Loading physics', .05);
 let view; try { view = makeView(canvas, low, true); } catch (e) { die(e); throw e; }
 const none = () => 0, code = await fetch('game.wasm').then(r => { if (!r.ok) throw Error('game.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
 const m = (await WebAssembly.instantiate(code, { wasi_snapshot_preview1: { fd_close: none, fd_seek: none, fd_write: none } })).exports; m._initialize();
 const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([S.f, S.r, S.down, S.level, S.steer, S.power, S.grip]);
-const spawn = () => { const w = new Worker(LAB + 'worker.js', { type: 'module' }); w.postMessage({ module: code }); w.onerror = e => die(Error('계산 작업 오류: ' + e.message)); return w; };
+const spawn = () => { const w = new Worker(LAB + 'worker.js', { type: 'module' }); w.postMessage({ module: code }); w.onerror = e => die(Error('Worker error: ' + e.message)); return w; };
 const cores = navigator.hardwareConcurrency || 4, crew = Array.from({ length: clamp(cores - 2, 2, 6) }, spawn);
 
 // ---------------------------------------------------------------- ground: 64 x 64 blocks made by the workers, for the picture and for the tyres alike
@@ -62,7 +63,7 @@ for (const w of crew) w.onmessage = ({ data: d }) => {
     const [L, i, j] = d.block, a = land.want;
     if (a) {
       (a.stage ? a.close : a.coarse).push(d);
-      if (first) bar('지형 만드는 중', .3 + .65 * (a.coarse.length + a.close.length) / 100);
+      if (first) bar('Building terrain', .3 + .65 * (a.coarse.length + a.close.length) / 100);
       if (!a.stage && a.coarse.length === 64) {                                  // the whole map at 1 m is in: the workers need it for the shading of the finer blocks
         a.stage = 1; const c = new Float32Array(512 * 512 * 2);
         for (const { block: [, x, y], out } of a.coarse) { const h = new Float32Array(out, 0, 8192); for (let r = 0; r < T; ++r) c.set(h.subarray(r * 128, r * 128 + 128), ((y * T + r) * 512 + x * T) * 2); }
@@ -104,51 +105,39 @@ const car = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, gear: 1, fails: 0 }; let list 
 function read() { m.state(+land.loading); [car.x, car.y, car.z, car.yaw, car.speed, car.gear, car.fails, car.up] = num(); }
 function dress() {
   const n = m.parts(), t = new TextDecoder().decode(mem(Uint8Array, m.text(), n)); list = t.trim().split('\n').map(l => ({ mesh: l.split(' ')[1] }));
-  const need = [LAB + `data/${KINDS[S.f][0]}F.gz`, LAB + `data/${KINDS[S.r][0]}R.gz`, LAB + 'data/common.gz']; return Promise.all(need.map(view.pack)).catch(e => note('부품을 불러오지 못했습니다. ' + e.message));
+  const need = [LAB + `data/${KINDS[S.f][0]}F.gz`, LAB + `data/${KINDS[S.r][0]}R.gz`, LAB + 'data/common.gz']; return Promise.all(need.map(view.pack)).catch(e => note('Could not load the parts. ' + e.message));
 }
 function rebuild() { send(); m.setup(); m.rebuild(); read(); return dress(); }
 function home() { send(); m.setup(); m.home(); read(); cut = true; return dress(); }
 const tune = () => { send(); m.tune(); };
 const setKind = (end, k) => { S[end] = k; rebuild(); refresh(); };
-const stepKind = (end, d) => { let k = S[end]; do k = wrap(k + d, 15); while (!(KINDS[k][4] & (end === 'f' ? FRONT : REAR))); setKind(end, k); };
+const stepKind = (end, d) => { let k = S[end]; do k = wrap(k + d, 15); while (!(KINDS[k][3] & (end === 'f' ? FRONT : REAR))); setKind(end, k); };
 const setMap = k => { U.map = k; build(); refresh(); }, stepMap = d => setMap(wrap(U.map + d, 5));
 
 // ---------------------------------------------------------------- menu
-const sync = [];                                                                 // each control redraws itself from the state
-const refresh = () => { for (const f of sync) f(); };
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-const button = (to, text, act, on, title) => {
-  const b = el('button'); b.type = 'button'; if (title) b.title = title; to.append(b);
-  b.onclick = () => { act(); refresh(); b.blur(); }; sync.push(() => { b.textContent = typeof text === 'function' ? text() : text; if (on) b.setAttribute('aria-pressed', !!on()); }); return b;
-};
-const slider = (to, name, lo, hi, step, get, set, unit, done) => {
-  const l = el('label', 'slide'), i = el('input'), o = el('output'); l.append(el('span', '', name), i, o); Object.assign(i, { type: 'range', min: lo, max: hi, step }); to.append(l);
-  const draw = () => { i.value = get(); o.textContent = (+get()).toFixed(unit[0]) + unit[1]; i.style.setProperty('--k', (get() - lo) / (hi - lo) * 100 + '%'); };
-  i.oninput = () => { set(+i.value); draw(); }; i.onchange = () => { done?.(); }; i.onpointerup = () => i.blur(); sync.push(draw);
-};
-const pick = (name, now, step) => {                                                  // label  <  current choice  >
-  const r = el('div', 'pick'), t = el('b'); r.append(el('span', '', name)); button(r, '‹', () => step(-1), null, name + ' 이전'); r.append(t); button(r, '›', () => step(1), null, name + ' 다음'); $('#menu').append(r); sync.push(() => { t.textContent = now(); });
-};
-const nextView = (d = 1) => { U.view = wrap(U.view + d, VIEWS.length); cam.yaw = cam.pitch = 0; cam.zoom = 1; cut = true; }, slow = () => { U.time = U.time < 1 ? 1 : .2; }, menu = on => { U.menu = on; document.body.classList.toggle('bare', !on); $('#open').setAttribute('aria-expanded', on); };
+const ui = sidebar($('#ui'), 'Suspension Game'), { refresh } = ui;
+const fits = side => KINDS.flatMap((k, i) => k[3] & side ? [[i, k[1], k[2]]] : []);
+const nextView = (d = 1) => setView(wrap(U.view + d, VIEWS.length)), setView = k => { U.view = k; cam.yaw = cam.pitch = 0; cam.zoom = 1; cut = true; }, slow = () => { U.time = U.time < 1 ? 1 : .2; }, menu = on => { U.menu = on; document.body.classList.toggle('bare', !on); $('#open').setAttribute('aria-expanded', on); };
 {
-  const M = $('#menu'), note = end => { const p = el('p'); M.append(p); sync.push(() => { p.textContent = KINDS[S[end]][3]; }); };
-  pick('앞', () => KINDS[S.f][1], d => stepKind('f', d)); note('f'); pick('뒤', () => KINDS[S.r][1], d => stepKind('r', d)); note('r'); pick('지형', () => MAPS[U.map], stepMap);
-  slider(M, '거칠기', 0, 2.5, .01, () => U.rough, v => U.rough = v, [2, ' x']); slider(M, '굴곡', 0, 1.5, .01, () => U.relief, v => U.relief = v, [2, ' x']); slider(M, '돌 크기', .2, 1.1, .01, () => U.stone, v => U.stone = v, [2, ' m'], build);
-  const D = el('div', 'mine'), hd = el('h2', '', '내 맘대로'); M.append(D); D.append(hd); button(hd, '기본값', () => { Object.assign(S, REST); tune(); });
-  for (const [n, k, lo, hi, what] of DIALS) { slider(D, n, lo, hi, 5, () => S[k] * 100, v => { S[k] = v / 100; tune(); }, [0, ' %']); D.append(el('p', '', what)); }
-  pick('시점', () => VIEWS[U.view][0], nextView); const g = el('div', 'grid'), v = el('div'); M.append(g, v);
-  button(g, '자동 주행', () => U.pilot = !U.pilot, () => U.pilot, 'F'); button(g, '복구', () => { if (!land.loading) rebuild(); }, null, 'R'); button(g, '출발점', () => { if (!land.loading) home(); }, null, 'Backspace');
-  slider(v, '주행 속도', 5, 90, 1, () => U.speed, v => U.speed = v, [0, ' km/h']); sync.push(() => { v.hidden = !U.pilot; });
+  const s = ui.category('susp', 'Suspension');
+  for (const [end, name, side] of [['f', 'Front', FRONT], ['r', 'Rear', REAR]]) { const b = ui.box(s, name + ' Suspension'); ui.choice(b, 'Type', fits(side), () => S[end], v => setKind(end, v)); ui.info(b, () => KINDS[S[end]][2]); }
+  const d = ui.category('mine', 'Override'), b = ui.box(d); for (const [n, k, lo, hi, what] of DIALS) { ui.slider(b, n, lo, hi, 5, () => S[k] * 100, v => { S[k] = v / 100; tune(); }, [0, ' %']); ui.info(b, what); }
+  ui.button(ui.row(d), 'Reset to Default', () => { Object.assign(S, REST); tune(); });
+  const g = ui.box(ui.category('land', 'Terrain'), 'Ground'); ui.choice(g, 'Map', MAPS.map((n, i) => [i, n]), () => U.map, setMap);
+  ui.slider(g, 'Roughness', 0, 2.5, .01, () => U.rough, v => U.rough = v, [2, ' x']); ui.slider(g, 'Relief', 0, 1.5, .01, () => U.relief, v => U.relief = v, [2, ' x']); ui.slider(g, 'Stone Size', .2, 1.1, .01, () => U.stone, v => U.stone = v, [2, ' m'], build);
+  const v = ui.box(ui.category('see', 'View')); ui.choice(v, 'Camera', VIEWS.map((k, i) => [i, k[0]]), () => U.view, setView); ui.check(v, 'Slow Motion', () => U.time < 1, slow, 'T');
+  const go = ui.row(ui.drive); go.classList.add('tall'); ui.button(go, () => U.pilot ? '❚❚  Auto Drive' : '▶  Auto Drive', () => U.pilot = !U.pilot, () => U.pilot, 'F'); ui.button(go, '↺  Recover', () => { if (!land.loading) rebuild(); }, null, 'R');
+  ui.slider(ui.drive, 'Speed', 5, 90, 1, () => U.speed, v => U.speed = v, [0, ' km/h']); ui.button(ui.row(ui.drive), 'Back to Start', () => { if (!land.loading) home(); }, null, 'Backspace');
   $('#open').onclick = () => menu(!U.menu);
 }
 const set = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-function dash() { set($('#speed'), Math.abs(car.speed * 3.6).toFixed(0)); set($('#gear'), land.loading ? '지형 만드는 중' : `km/h   ${car.speed < -.6 ? 'R' : car.gear + '단'}${U.pilot ? '   자동' : ''}${U.time < 1 ? '   느리게' : ''}`); }
+function dash() { set($('#speed'), Math.abs(car.speed * 3.6).toFixed(0)); set($('#gear'), land.loading ? 'Building terrain' : `km/h   ${car.speed < -.6 ? 'R' : 'Gear ' + car.gear}${U.pilot ? '   Auto' : ''}${U.time < 1 ? '   Slow Motion' : ''}`); }
 let noteAt; const note = t => { $('#note').textContent = t; $('#note').hidden = false; clearTimeout(noteAt); noteAt = setTimeout(() => $('#note').hidden = true, 5000); };
 // ---------------------------------------------------------------- input
 const keys = new Set(), touch = { steer: 0, gas: 0, hand: 0 }, cam = { yaw: 0, pitch: 0, zoom: 1, head: 0, z: 0 };
 const HOT = { KeyC: () => nextView(), KeyV: () => nextView(-1), KeyT: slow, KeyH: () => menu(!U.menu), KeyF: () => U.pilot = !U.pilot, KeyR: rebuild, Backspace: home, Digit1: () => stepKind('f', 1), Digit2: () => stepKind('r', 1), Digit3: () => stepMap(1) };
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return; if (document.activeElement?.type === 'range' && /^Arrow|Home|End|Page/.test(e.code)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return; if (keyTaken(e)) return;
   if (/^(Arrow|Space|Backspace)/.test(e.code) && !(e.code === 'Space' && document.activeElement?.tagName === 'BUTTON')) e.preventDefault();
   keys.add(e.code); if (!e.repeat && HOT[e.code] && !(land.loading && /KeyR|Backspace|Digit[12]/.test(e.code))) { HOT[e.code](); refresh(); }
 });
@@ -218,14 +207,14 @@ function frame(now) {
   view.draw({ w: res.w, h: res.h, dpr: res.dpr, eye, to: at, tan, car: [car.x, car.y, car.z], kind: land.map, relief: land.relief, rough: land.rough, parts, lineCount: 0 });
   if (++tick % 4 === 0) dash(); perf.cpu += (performance.now() - t0 - perf.cpu) * .05; ++perf.frames;
 }
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); die(Error('그래픽 장치가 초기화되었습니다. 페이지를 새로고침하세요.')); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); die(Error('The graphics device was reset. Please reload the page.')); });
 
 // ---------------------------------------------------------------- start
-for (const [k, v] of Q) { if (k === 'map') U.map = clamp(+v | 0, 0, 4); if (k === 'view') U.view = clamp(+v | 0, 0, 8); for (const [e, s] of [['f', FRONT], ['r', REAR]]) if (k === e && KINDS[+v]?.[4] & s) S[e] = +v; if (k === 'pilot') { U.pilot = true; if (+v) U.speed = clamp(+v, 5, 90); } }
+for (const [k, v] of Q) { if (k === 'map') U.map = clamp(+v | 0, 0, 4); if (k === 'view') U.view = clamp(+v | 0, 0, 8); for (const [e, s] of [['f', FRONT], ['r', REAR]]) if (k === e && KINDS[+v]?.[3] & s) S[e] = +v; if (k === 'pilot') { U.pilot = true; if (+v) U.speed = clamp(+v, 5, 90); } }
 menu(!matchMedia('(max-width:900px),(max-height:520px)').matches); refresh();
 try {
-  bar('부품과 재질 불러오는 중', .15); const goods = Promise.all([view.images(LAB + 'data/'), view.pack(LAB + `data/${KINDS[S.f][0]}F.gz`), view.pack(LAB + `data/${KINDS[S.r][0]}R.gz`), view.pack(LAB + 'data/common.gz')]);
+  bar('Loading parts and materials', .15); const goods = Promise.all([view.images(LAB + 'data/'), view.pack(LAB + `data/${KINDS[S.f][0]}F.gz`), view.pack(LAB + `data/${KINDS[S.r][0]}R.gz`), view.pack(LAB + 'data/common.gz')]);
   build(); await goods; await new Promise(r => { const t = setInterval(() => { if (!land.loading) { clearInterval(t); r(); } }, 15); });
   first = false; $('#load').hidden = true; document.body.classList.add('on'); last = performance.now(); requestAnimationFrame(frame);
 } catch (e) { die(e); }
-window.lab = { S, U, m, car, land, view, perf, res, cam, setKind, setMap, rebuild, home, refresh, nextView, menu };
+window.lab = { S, U, m, car, land, view, perf, res, cam, setKind, setMap, rebuild, home, refresh, nextView, menu, ui };

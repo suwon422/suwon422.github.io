@@ -125,14 +125,14 @@ export const look = (eye, to) => {                                              
 
 export function makeView(canvas, low, lean = low) {                             // lean: about half the ground triangles, for the game version
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-  if (!gl) throw Error('이 브라우저는 WebGL2를 지원하지 않습니다.');
+  if (!gl) throw Error('This browser does not support WebGL2.');
   const program = (vs, fs) => {
     const p = gl.createProgram();
     for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); p[t] = h; }
     gl.linkProgram(p); return p;
   };
   const finish = p => {
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error('셰이더 오류: ' + (gl.getShaderInfoLog(p[gl.VERTEX_SHADER]) || gl.getShaderInfoLog(p[gl.FRAGMENT_SHADER]) || gl.getProgramInfoLog(p)));
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error('Shader error: ' + (gl.getShaderInfoLog(p[gl.VERTEX_SHADER]) || gl.getShaderInfoLog(p[gl.FRAGMENT_SHADER]) || gl.getProgramInfoLog(p)));
     const u = { p }; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n); } return u;
   };
   const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], [PART_VS, PART_FS], [PART_VS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
