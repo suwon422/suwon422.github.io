@@ -20,10 +20,11 @@ const KINDS = [
 ];
 const FRONT = 1, REAR = 2, MAPS = ['시험장', '도로', '흙길', '바위밭', '산악', '4축 가진기'], BENCH = 5, DIFF = ['열림', 'LSD', '잠금'];
 const VIEWS = [['추적', [.1, 0, .25], 28, -15, 6.6, 0], ['앞 왼쪽 바퀴', [1.3, .55, -.12], 128, -8, 2.3, 1], ['앞 축', [1.35, 0, -.05], 166, -10, 3.3, 1], ['뒤 왼쪽 바퀴', [-1.35, .55, -.12], 52, -8, 2.3, 1], ['뒤 축', [-1.4, 0, -.05], -14, -10, 3.3, 1], ['옆', [0, 0, -.05], 90, -3, 5.2, 1], ['위', [0, 0, 0], 0, -88, 6, 1], ['아래', [0, 0, -.1], 25, 9, 3.6, 1]];
-const KEYS = ['f', 'r', 'strut', 'equal', 'assist', 'axles', 'centre', 'freqF', 'freqR', 'zeta', 'arbF', 'arbR', 'drive'];      // the order Read() in lab.cpp expects
+const KEYS = ['f', 'r', 'strut', 'equal', 'assist', 'axles', 'centre', 'freqF', 'freqR', 'zeta', 'arbF', 'arbR', 'drive', 'down', 'level', 'steer', 'power', 'grip'];      // the order Read() in lab.cpp expects
 
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), rad = Math.PI / 180;
-const S = { f: 0, r: 9, strut: 0, equal: 0, assist: 1, axles: 1, centre: 1, freqF: 1.55, freqR: 1.7, zeta: .34, arbF: 9, arbR: 5, drive: .45 };
+const S = { f: 0, r: 9, strut: 0, equal: 0, assist: 1, axles: 1, centre: 1, freqF: 1.55, freqR: 1.7, zeta: .34, arbF: 9, arbR: 5, drive: .45, down: 0, level: 0, steer: 1, power: 1, grip: 1 };
+const DIALS = [['다운포스', 'down', 0, 100, '빠를수록 차를 땅에 꾹 누름'], ['안 뒤집힘', 'level', 0, 100, '기울거나 튕겨 올라도 똑바로 세움'], ['조향 민감도', 'steer', 50, 300, '핸들이 더 빨리, 더 확 꺾임'], ['엔진 파워', 'power', 30, 300, '더 세게 튀어 나감'], ['접지력', 'grip', 30, 250, '타이어가 땅에 더 달라붙음. 낮추면 빙판']], REST = { down: 0, level: 0, steer: 1, power: 1, grip: 1 };      // five overrides, not physics: Dials.h
 const U = { map: 0, rough: 1, relief: 1, stone: .5, speed: 25, time: 1, pilot: false, paused: false, lines: false, panel: true, view: 0, post: 0, amp: 60, freq: 1 };
 const canvas = $('canvas'), coarse = matchMedia('(pointer:coarse)').matches, low = Q.has('low') ? Q.get('low') !== '0' : coarse;
 const die = e => { console.error(e); $('#load').hidden = false; $('#load').classList.add('err'); $('#msg').textContent = e.message ?? e; };
@@ -128,7 +129,7 @@ function measure(all) {
     w.postMessage({ land: args });
     w.onmessage = ({ data: d }) => {
       if (d.ready) return go(); const s = runs[d.index], [g, load, camber, travel, roll, air, ok] = d.result;
-      out[d.index] = { name: `${KINDS[s.f][1]} / ${KINDS[s.r][1]}${s.strut ? ' [직선]' : ''}${ok ? '' : ' (전복)'}`, map, v: [g, load, camber, travel, roll, air] };
+      out[d.index] = { name: `${KINDS[s.f][1]} / ${KINDS[s.r][1]}${s.strut ? ' [직선]' : ''}${Object.keys(REST).some(k => s[k] !== REST[k]) ? ' [내 맘대로]' : ''}${ok ? '' : ' (전복)'}`, map, v: [g, load, camber, travel, roll, air] };
       measuring = `측정 중 ${++done}/${runs.length}`; go();
       if (done === runs.length) { if (all) results.length = 0; results.push(...out); while (results.length > 15) results.shift(); measuring = ''; table(); }
       refresh();
@@ -155,6 +156,10 @@ const slider = (to, name, lo, hi, step, get, set, unit, done) => {
   const draw = () => { i.value = get(); o.textContent = (+get()).toFixed(unit[0]) + unit[1]; i.style.setProperty('--k', (get() - lo) / (hi - lo) * 100 + '%'); };
   i.oninput = () => { set(+i.value); draw(); }; i.onchange = () => { done?.(); }; i.onpointerup = () => i.blur(); sync.push(draw);
 };
+{
+  const D = el('div', 'mine'), hd = el('h2', '', '내 맘대로'); $('#mine').append(D); D.append(hd); button(hd, '기본값', () => { Object.assign(S, REST); tune(); });
+  for (const [n, k, lo, hi, what] of DIALS) { slider(D, n, lo, hi, 5, () => S[k] * 100, v => { S[k] = v / 100; tune(); }, [0, ' %']); D.append(el('p', '', what)); }
+}
 const row = (id, n) => { const r = el('div', 'grid g' + n); $(id).append(r); return r; };
 for (const [end, side] of [['f', FRONT], ['r', REAR]]) {
   const g = row('#' + end, 2); KINDS.forEach((k, i) => { if (k[4] & side) button(g, k[1], () => setKind(end, i), () => S[end] === i, k[2]); });

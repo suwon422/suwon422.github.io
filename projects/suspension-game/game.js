@@ -1,6 +1,6 @@
 import { makeView } from '../suspension-lab/render.js';
 
-// The game version (v0.2) of the suspension lab. Renderer, parts, textures and the ground worker are those of ../suspension-lab/.
+// The game version (v0.3) of the suspension lab. Renderer, parts, textures and the ground worker are those of ../suspension-lab/.
 // ---------------------------------------------------------------- names, from the Unreal version
 const KINDS = [
   ['DW', '더블 위시본', 'Double Wishbone', '위아래 암 길이 차이로 캠버를 조절. 롤할 때 바깥 타이어를 세워 줌', 3],
@@ -23,7 +23,8 @@ const FRONT = 1, REAR = 2, MAPS = ['시험장', '도로', '흙길', '바위밭',
 const VIEWS = [['추적', [.1, 0, .35], 0, -14, 6.4, 0], ['비스듬히', [.1, 0, .25], 28, -15, 6.6, 0], ['앞 왼쪽 바퀴', [1.3, .55, -.12], 128, -8, 2.3, 1], ['앞 축', [1.35, 0, -.05], 166, -10, 3.3, 1], ['뒤 왼쪽 바퀴', [-1.35, .55, -.12], 52, -8, 2.3, 1], ['뒤 축', [-1.4, 0, -.05], -14, -10, 3.3, 1], ['옆', [0, 0, -.05], 90, -3, 5.2, 1], ['위', [0, 0, 0], 0, -88, 6, 1], ['아래', [0, 0, -.1], 25, 9, 3.6, 1]];
 
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), rad = Math.PI / 180;
-const S = { f: 0, r: 9 }, U = { map: 2, rough: 1, relief: 1, stone: .5, speed: 25, time: 1, pilot: false, menu: true, view: 0 };
+const DIALS = [['다운포스', 'down', 0, 100, '빠를수록 차를 땅에 꾹 누름'], ['안 뒤집힘', 'level', 0, 100, '기울거나 튕겨 올라도 똑바로 세움'], ['조향 민감도', 'steer', 50, 300, '핸들이 더 빨리, 더 확 꺾임'], ['엔진 파워', 'power', 30, 300, '더 세게 튀어 나감'], ['접지력', 'grip', 30, 250, '타이어가 땅에 더 달라붙음. 낮추면 빙판']], REST = { down: 0, level: 0, steer: 1, power: 1, grip: 1 };      // five overrides, not physics: Dials.h
+const S = { f: 0, r: 9, ...REST }, U = { map: 2, rough: 1, relief: 1, stone: .5, speed: 25, time: 1, pilot: false, menu: true, view: 0 };
 const canvas = $('canvas'), coarse = matchMedia('(pointer:coarse)').matches, low = Q.has('low') ? Q.get('low') !== '0' : coarse;
 const die = e => { console.error(e); $('#load').hidden = false; $('#load').classList.add('err'); $('#msg').textContent = e.message ?? e; };
 const bar = (t, k) => { $('#msg').textContent = t; $('#bar i').style.width = k * 100 + '%'; };
@@ -33,7 +34,7 @@ bar('물리 불러오는 중', .05);
 let view; try { view = makeView(canvas, low, true); } catch (e) { die(e); throw e; }
 const none = () => 0, code = await fetch('game.wasm').then(r => { if (!r.ok) throw Error('game.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
 const m = (await WebAssembly.instantiate(code, { wasi_snapshot_preview1: { fd_close: none, fd_seek: none, fd_write: none } })).exports; m._initialize();
-const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([S.f, S.r]);
+const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([S.f, S.r, S.down, S.level, S.steer, S.power, S.grip]);
 const spawn = () => { const w = new Worker(LAB + 'worker.js', { type: 'module' }); w.postMessage({ module: code }); w.onerror = e => die(Error('계산 작업 오류: ' + e.message)); return w; };
 const cores = navigator.hardwareConcurrency || 4, crew = Array.from({ length: clamp(cores - 2, 2, 6) }, spawn);
 
@@ -107,6 +108,7 @@ function dress() {
 }
 function rebuild() { send(); m.setup(); m.rebuild(); read(); return dress(); }
 function home() { send(); m.setup(); m.home(); read(); cut = true; return dress(); }
+const tune = () => { send(); m.tune(); };
 const setKind = (end, k) => { S[end] = k; rebuild(); refresh(); };
 const stepKind = (end, d) => { let k = S[end]; do k = wrap(k + d, 15); while (!(KINDS[k][4] & (end === 'f' ? FRONT : REAR))); setKind(end, k); };
 const setMap = k => { U.map = k; build(); refresh(); }, stepMap = d => setMap(wrap(U.map + d, 5));
@@ -132,6 +134,8 @@ const nextView = (d = 1) => { U.view = wrap(U.view + d, VIEWS.length); cam.yaw =
   const M = $('#menu'), note = end => { const p = el('p'); M.append(p); sync.push(() => { p.textContent = KINDS[S[end]][3]; }); };
   pick('앞', () => KINDS[S.f][1], d => stepKind('f', d)); note('f'); pick('뒤', () => KINDS[S.r][1], d => stepKind('r', d)); note('r'); pick('지형', () => MAPS[U.map], stepMap);
   slider(M, '거칠기', 0, 2.5, .01, () => U.rough, v => U.rough = v, [2, ' x']); slider(M, '굴곡', 0, 1.5, .01, () => U.relief, v => U.relief = v, [2, ' x']); slider(M, '돌 크기', .2, 1.1, .01, () => U.stone, v => U.stone = v, [2, ' m'], build);
+  const D = el('div', 'mine'), hd = el('h2', '', '내 맘대로'); M.append(D); D.append(hd); button(hd, '기본값', () => { Object.assign(S, REST); tune(); });
+  for (const [n, k, lo, hi, what] of DIALS) { slider(D, n, lo, hi, 5, () => S[k] * 100, v => { S[k] = v / 100; tune(); }, [0, ' %']); D.append(el('p', '', what)); }
   pick('시점', () => VIEWS[U.view][0], nextView); const g = el('div', 'grid'), v = el('div'); M.append(g, v);
   button(g, '자동 주행', () => U.pilot = !U.pilot, () => U.pilot, 'F'); button(g, '복구', () => { if (!land.loading) rebuild(); }, null, 'R'); button(g, '출발점', () => { if (!land.loading) home(); }, null, 'Backspace');
   slider(v, '주행 속도', 5, 90, 1, () => U.speed, v => U.speed = v, [0, ' km/h']); sync.push(() => { v.hidden = !U.pilot; });
