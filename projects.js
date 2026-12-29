@@ -96,4 +96,15 @@ const PROJECTS = [
     color: '#1d3a57',
     play: 'projects/prerunner/',
   },
+  {
+    id: 'crawler-truck',
+    topic: '서스펜션',
+    title: '크롤러 트럭',
+    kind: '운전하는 3D 차량',
+    date: '2026.12',
+    summary: '앞뒤 판스프링에 통축을 얹은 80년대풍 검정 픽업으로 바위밭과 산길을 달립니다. 판스프링과 섀클이 실제로 휘고 움직입니다.',
+    thumb: 'thumbs/crawler-truck.jpg',
+    color: '#1d3a57',
+    play: 'projects/crawler-truck/',
+  },
 ]
