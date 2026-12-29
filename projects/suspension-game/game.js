@@ -31,7 +31,7 @@ const bar = (t, k) => { $('#msg').textContent = t; $('#bar i').style.width = k *
 // ---------------------------------------------------------------- physics module and its workers
 bar('물리 불러오는 중', .05);
 let view; try { view = makeView(canvas, low, true); } catch (e) { die(e); throw e; }
-const none = () => 0, code = await fetch('drive.wasm').then(r => { if (!r.ok) throw Error('drive.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
+const none = () => 0, code = await fetch('game.wasm').then(r => { if (!r.ok) throw Error('game.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
 const m = (await WebAssembly.instantiate(code, { wasi_snapshot_preview1: { fd_close: none, fd_seek: none, fd_write: none } })).exports; m._initialize();
 const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([S.f, S.r]);
 const spawn = () => { const w = new Worker(LAB + 'worker.js', { type: 'module' }); w.postMessage({ module: code }); w.onerror = e => die(Error('계산 작업 오류: ' + e.message)); return w; };

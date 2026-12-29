@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>서스펜션 드라이브</title>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>서스펜션 게임</title>
 <link rel="icon" href="data:,"><link rel="modulepreload" href="../suspension-lab/render.js">
 <style>
 :root{--active:#ffab42;--edge:#414349;--muted:#a1a4a8;--t:max(10px,env(safe-area-inset-top));--l:max(10px,env(safe-area-inset-left));--r:max(16px,env(safe-area-inset-right));--b:max(16px,env(safe-area-inset-bottom))}
@@ -32,11 +32,11 @@ input::-moz-range-track{height:4px;border-radius:2px;background:#0d0e10}input::-
 }
 @media(pointer:coarse) and (max-width:600px){body:not(.bare) #stick{display:none}}
 </style></head><body>
-<canvas tabindex="0" aria-label="서스펜션 드라이브 화면"></canvas>
+<canvas tabindex="0" aria-label="서스펜션 게임 화면"></canvas>
 <div id="controls"><div id="stick"><i></i></div><button id="fix">복구</button><button id="cam">카메라</button><button id="hand">핸드<br>브레이크</button></div>
 <div id="dash"><div id="speed"></div><div id="gear"></div></div>
 <div id="help"><span><kbd>WASD</kbd>운전</span><span><kbd>Space</kbd>핸드브레이크</span><span><kbd>C</kbd>시점</span><span>드래그 회전</span><span>휠 확대</span><span><kbd>T</kbd>느리게</span><span><kbd>R</kbd>복구</span><span><kbd>H</kbd>메뉴</span></div>
 <nav id="top"><a href="../../">나가기</a><button id="open" aria-controls="menu">메뉴</button></nav><div id="menu"></div>
 <div id="note" role="status" hidden></div>
-<div id="load"><h1>서스펜션 드라이브</h1><p id="msg" role="status">그래픽 장치를 확인하는 중</p><div id="bar"><i></i></div><a href="../../">나가기</a></div>
-<script type="module" src="drive.js"></script></body></html>
+<div id="load"><h1>서스펜션 게임</h1><p id="msg" role="status">그래픽 장치를 확인하는 중</p><div id="bar"><i></i></div><a href="../../">나가기</a></div>
+<script type="module" src="game.js"></script></body></html>
