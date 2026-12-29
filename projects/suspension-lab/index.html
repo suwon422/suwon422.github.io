@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>서스펜션 실험장</title>
+<link rel="icon" href="data:,"><link rel="modulepreload" href="render.js">
+<style>
+:root{--active:#ffab42;--panel:#191a1d;--edge:#414349;--muted:#a1a4a8}
+html,body{margin:0;height:100%;background:#171819;overflow:hidden;color:#e1e2e4;font:13px/1.4 "Segoe UI","Malgun Gothic",sans-serif;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0;touch-action:none}[hidden]{display:none!important}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--active);outline-offset:1px}
+#load{position:fixed;inset:0;z-index:9;display:grid;place-content:center;justify-items:start;gap:10px;background:#171819;padding:20px}#load h1{font-weight:600;font-size:15px;margin:0}#msg{margin:0;min-height:1.4em;color:var(--muted)}
+#bar{width:min(320px,80vw);height:4px;border-radius:2px;background:#2b2c2e;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--active)}.err #bar{display:none}.err #msg{color:#ffb59c;max-width:min(520px,86vw)}#load a{color:var(--muted);margin-top:8px}
+.panel{position:fixed;top:10px;width:290px;max-height:calc(100dvh - 20px);box-sizing:border-box;overflow:auto;background:#191a1dea;border:1px solid var(--edge);border-radius:8px;scrollbar-width:thin;scrollbar-color:#55585e transparent;user-select:none}
+#left{left:10px}#right{right:10px}.bare .panel,.bare #table{display:none}
+header{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#303133;border-bottom:1px solid #121314;position:sticky;top:0;z-index:1}header h1{flex:1;font-size:12px;font-weight:600;margin:0}header a{color:var(--muted);text-decoration:none}header a:hover{color:inherit}
+section{padding:8px 10px}section+section{border-top:1px solid #2f3135}h2{font-size:12px;font-weight:600;margin:0 0 6px}h2 kbd{float:right}
+kbd{font:12px/16px Consolas,monospace;background:#ffffff14;color:#c9ccd1;border-radius:4px;padding:0 6px}
+.grid{display:grid;gap:4px;margin-bottom:5px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr 1fr}.g5{grid-template-columns:repeat(5,1fr)}
+.grid button{min-height:25px;padding:2px 4px;border-radius:4px;background:#2b2d31;font-size:12px;line-height:1.2}.grid button:hover{background:#3a3d43}.grid button[aria-pressed=true]{background:var(--active);color:#1d1405}.grid button:disabled{opacity:.45;cursor:default}
+section p{margin:4px 0 0;color:var(--muted);font-size:12px;min-height:3.9em}
+.slide{display:grid;grid-template-columns:96px 1fr 58px;align-items:center;gap:8px;height:24px;font-size:12px;color:var(--muted)}.slide output{text-align:right;color:#e1e2e4;font-variant-numeric:tabular-nums;white-space:nowrap}
+input[type=range]{appearance:none;width:100%;height:20px;margin:0;background:none;cursor:pointer;touch-action:pan-y}
+input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--active) var(--k,0),#0d0e10 0)}input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#f2f2f2}
+input::-moz-range-track{height:4px;border-radius:2px;background:#0d0e10}input::-moz-range-progress{height:4px;border-radius:2px;background:var(--active)}input::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#f2f2f2}
+#nums{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;table-layout:fixed}#nums th{font-weight:400;color:var(--muted);text-align:right;padding:1px 0}#nums th:first-child{text-align:left;width:66px}#nums td{text-align:right}.air{color:var(--active)}
+#more{margin:6px 0 0;font:12px/1.5 "Segoe UI","Malgun Gothic",sans-serif;color:var(--muted);white-space:pre-wrap;font-variant-numeric:tabular-nums}
+#table{position:fixed;left:50%;top:10px;transform:translateX(-50%);max-width:calc(100vw - 640px);max-height:min(46dvh,380px);overflow:auto;background:#191a1dea;border:1px solid var(--edge);border-radius:8px;scrollbar-width:thin;scrollbar-color:#55585e transparent}
+#table table{border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}#table td,#table th{padding:1px 8px;text-align:right}#table :is(td,th):nth-child(-n+2){text-align:left}#table th{font-weight:600;background:#303133;position:sticky;top:0;padding:5px 8px}#table td:nth-child(2){color:var(--muted)}#table tbody tr:last-child td{padding-bottom:6px}
+#cap{display:flex;padding:5px 8px;gap:12px;align-items:center;color:var(--muted);font-size:12px;position:sticky;left:0}#cap span{flex:1}#cap button{background:#ffffff14;border-radius:4px;padding:2px 8px}
+#dash{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);text-align:center;pointer-events:none;text-shadow:0 1px 3px #000c;white-space:pre;font-variant-numeric:tabular-nums}#speed{font-size:26px;font-weight:600;line-height:1.1}#gear{min-height:1.4em}
+#help{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:12px;white-space:nowrap;pointer-events:none;font-size:12px;text-shadow:0 1px 2px #000}#help kbd{background:#0007;margin-right:4px}.bare #help{opacity:0}
+#note{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:8px 14px;color:#ffb59c}
+#tabs,#controls{display:none}
+@media(max-width:1180px){#help{display:none}#dash{bottom:12px}}
+/* small screens: one sheet at a time, opened from the tabs */
+@media(max-width:900px),(max-height:520px){
+ #tabs{display:flex;position:fixed;z-index:3;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));gap:5px;max-width:480px}
+ #tabs :is(a,button){flex:1;min-height:38px;display:grid;place-items:center;border-radius:20px;background:#161b1da8;border:1px solid #fff3;color:#fff;text-decoration:none;font-size:13px;padding:0 4px;box-sizing:border-box}#tabs a{flex:0 0 40px}#tabs button[aria-pressed=true]{background:var(--active);color:#1d1405;border-color:transparent}
+ .panel,.panel section{display:none}.panel header{display:none}
+ body:not(.bare):is([data-tab=susp],[data-tab=land]) #left,body:not(.bare):is([data-tab=tune],[data-tab=nums]) #right{display:block}
+ [data-tab=susp] .susp,[data-tab=land] .land,[data-tab=tune] .tune,[data-tab=nums] .nums{display:block}
+ .panel{left:max(8px,env(safe-area-inset-left))!important;right:auto!important;top:calc(max(8px,env(safe-area-inset-top)) + 46px);width:min(330px,calc(100vw - 16px));max-height:calc(100dvh - 66px)}
+ .grid button{min-height:36px}.slide{height:34px}input[type=range]{height:32px}section p{min-height:0}h2 kbd{display:none}
+ #table{top:auto;bottom:8px;left:8px;right:8px;transform:none;max-width:none;max-height:40dvh;z-index:2}body:not([data-tab=nums]) #table{display:none}
+ #dash{bottom:max(10px,env(safe-area-inset-bottom))}#speed{font-size:20px}
+}
+@media(max-height:520px){#table{top:calc(max(8px,env(safe-area-inset-top)) + 46px);bottom:auto;left:calc(max(8px,env(safe-area-inset-left)) + 338px);max-height:calc(100dvh - 160px)}}
+@media(max-width:600px) and (min-height:521px){.panel{width:calc(100vw - 16px);max-height:44dvh}}
+@media(pointer:coarse){
+ #controls{display:block;position:fixed;inset:0;pointer-events:none;user-select:none;-webkit-user-select:none}
+ #controls button,#stick{position:absolute;border:1px solid #fff5;border-radius:50%;background:#161b1d66;color:#fff;box-sizing:border-box}#controls button{pointer-events:auto;touch-action:none;width:64px;height:64px;font-size:12px;padding:0}
+ #controls button{right:max(16px,env(safe-area-inset-right))}#hand{bottom:calc(max(16px,env(safe-area-inset-bottom)))}#cam{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 74px)}#fix{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 148px)}
+ #stick{display:grid;place-items:center;left:max(86px,14%);bottom:calc(16% + 0px);width:104px;height:104px;transform:translate(-50%,-50%);opacity:.7}#stick:not([style]){transform:translate(-50%,0)}#stick i{width:42px;height:42px;background:#fff8;border-radius:50%}
+}
+@media(pointer:coarse) and (max-width:600px){body:not(.bare)[data-tab=nums]:has(#table:not([hidden])) #controls{display:none}}
+</style></head><body>
+<canvas tabindex="0" aria-label="서스펜션 실험장 화면"></canvas>
+<div id="dash"><div id="speed"></div><div id="gear"></div></div>
+<div id="help"><span><kbd>WASD</kbd>운전</span><span><kbd>Space</kbd>핸드브레이크</span><span><kbd>C</kbd>카메라</span><span>드래그 회전</span><span>휠 확대</span><span><kbd>P</kbd>정지</span><span><kbd>R</kbd>복구</span><span><kbd>H</kbd>화면 정리</span></div>
+<div id="controls"><div id="stick"><i></i></div><button id="fix">복구</button><button id="cam">카메라</button><button id="hand">핸드<br>브레이크</button></div>
+<nav id="tabs"><a href="../../" aria-label="나가기">←</a><button data-tab="susp">서스펜션</button><button data-tab="land">지형</button><button data-tab="tune">세팅</button><button data-tab="nums">측정</button></nav>
+<div id="left" class="panel"><header><h1>서스펜션 실험장</h1><a href="../../">나가기</a></header>
+<section id="f" class="susp"><h2>앞 서스펜션 <kbd>1</kbd></h2></section><section id="r" class="susp"><h2>뒤 서스펜션 <kbd>2</kbd></h2></section><section id="maps" class="land"><h2>지형 <kbd>3</kbd></h2></section></div>
+<div id="right" class="panel"><section class="nums"><table id="nums"></table><pre id="more"></pre></section><section id="compare" class="nums"><h2>자동 주행 비교</h2></section>
+<section id="see" class="land"><h2>보기</h2></section><section id="mode" class="tune"><h2>물리 방식</h2></section><section id="tune" class="tune"><h2>세팅</h2></section></div>
+<div id="table" hidden><div id="cap"><span>같은 길을 자동 주행 20초. 초록이 작고 주황이 큼</span><button id="clear">표 지우기</button></div><table></table></div>
+<div id="note" role="status" hidden></div>
+<div id="load"><h1>서스펜션 실험장</h1><p id="msg" role="status">그래픽 장치를 확인하는 중</p><div id="bar"><i></i></div><a href="../../">나가기</a></div>
+<script type="module" src="lab.js"></script></body></html>

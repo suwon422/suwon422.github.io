@@ -11,6 +11,7 @@ const SITE = {
 // 주제. 첫 화면에서 아래로 내리면 이 순서대로 나온다. color는 바탕색 (흰 글자가 읽히는 진한 색)
 const TOPICS = [
   { name: '숲', color: '#17402c' },
+  { name: '서스펜션', color: '#1d3a57' },
 ]
 
 // 작품을 넣으면 그 주제 아래에 하나씩 나온다. 위에 적은 작품이 먼저 나온다.
@@ -50,5 +51,16 @@ const PROJECTS = [
     thumb: 'thumbs/forest-stream.jpg',
     color: '#1d3f4a',
     play: 'projects/forest-stream/',
+  },
+  {
+    id: 'suspension-lab',
+    topic: '서스펜션',
+    title: '서스펜션 실험장',
+    kind: '운전하는 3D 실험장',
+    date: '2026.12',
+    summary: '서스펜션 15종을 앞뒤로 바꿔 끼우고 험지를 달리며 수치를 비교합니다.',
+    thumb: 'thumbs/suspension-lab.jpg',
+    color: '#1d3a57',
+    play: 'projects/suspension-lab/',
   },
 ]
