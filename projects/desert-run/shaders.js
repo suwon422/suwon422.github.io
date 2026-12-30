@@ -12,12 +12,11 @@ vec3 sky(vec3 d) {
 }
 vec3 around(vec3 d, float r) { return mix(vec3(.36, .21, .135), mix(sky(d), vec3(.07, .15, .25), r), smoothstep(-.12 - r, .12 + r, d.z)); }
 float tap(vec3 p, int c, float w) { float s = 0.; for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) s += texture(shadowMap, vec4(p.xy + vec2(x, y) * texel.x * w, float(c), p.z)); return s / 9.; }
-float shade(vec3 rel, vec3 n) {
-  vec3 q = (cascade[0] * vec4(rel + n * .01, 1.)).xyz, a = abs(q - .5); if (max(a.x, max(a.y, a.z)) < .49) return min(tap(q, 0, 1.4), 1.);
-  q = (cascade[1] * vec4(rel + n * .05, 1.)).xyz; a = abs(q - .5); float e = max(a.x, a.y), far = 1.;
-  if (e < .5 && a.z < .5 && e < .44) return tap(q, 1, 1.);
-  vec3 r = (cascade[2] * vec4(rel + n * .25, 1.)).xyz, b = abs(r - .5); float k = max(b.x, b.y); if (k < .5 && b.z < .5) far = mix(tap(r, 2, 1.), 1., smoothstep(.40, .49, k));
-  return e < .5 && a.z < .5 ? mix(tap(q, 1, 1.), far, smoothstep(.44, .49, e)) : far;
+float shade(vec3 rel, vec3 n) {                                                  // map 0 holds the car alone, 1 and 2 hold the land and the plants without it: no map may hide what another one shows, or its square is seen moving with the car
+  vec3 q = (cascade[0] * vec4(rel + n * .01, 1.)).xyz, a = abs(q - .5); float own = max(a.x, a.y) < .49 ? tap(vec3(q.xy, clamp(q.z, 0., .9999)), 0, 1.4) : 1., one = 1., far = 1.;
+  q = (cascade[1] * vec4(rel + n * .05, 1.)).xyz; float k = smoothstep(.22, .48, length(q.xy - .5)); if (k < 1.) one = tap(q, 1, 1.);
+  if (k > 0.) { q = (cascade[2] * vec4(rel + n * .25, 1.)).xyz; float e = length(q.xy - .5); if (e < .49) far = mix(tap(q, 2, 1.), 1., smoothstep(.34, .49, e)); }
+  return min(own, mix(one, far, k));
 }
 vec3 light(vec3 rel, vec3 n, vec3 base, float metal, float rough, float f, float ao, float lit) {
   vec3 v = -normalize(rel), h = normalize(v + SUN), F0 = mix(vec3(f), base, metal), dif = base * (1. - metal);
@@ -51,8 +50,8 @@ float V(vec2 x) { vec2 i = floor(x), f = x - i; f = f * f * (3. - 2. * f); retur
 float F(vec2 x) { return (V(x) + .5 * V(x.yx * 2.13 + 17.3) + .25 * V(x * 4.31 + 5.1)) / 1.2; }
 #define sat(x) clamp(x, 0., 1.)
 void main() {
-  vec2 p = q + home, dx = dFdx(q), dy = dFdy(q); float fp = max(length(dx), length(dy)), fg = sqrt(max(length(dx) * length(dy), 1e-10)), far = max(abs(q.x), abs(q.y));
-  float lod = clamp(max(log2(max(fp, 1e-4) / ${CELL}), log2(max(far, 1e-3) / 24.)), 0., ${LEVELS - 1}.), l0 = floor(lod), lk = lod - l0, l1 = min(l0 + 1., ${LEVELS - 1}.);
+  vec2 p = q + home, dx = dFdx(q), dy = dFdy(q); float fp = max(length(dx), length(dy)), fg = sqrt(max(length(dx) * length(dy), 1e-10)), far = length(p - car);
+  float lod = clamp(max(log2(max(fp, 1e-4) / ${CELL}), log2(max(far, 1e-3) / 14.)), 0., ${LEVELS - 1}.), l0 = floor(lod), lk = lod - l0, l1 = min(l0 + 1., ${LEVELS - 1}.);
   vec3 u0 = vec3((p / ${CELL} / exp2(l0) + .5) / ${LT}., l0), u1 = vec3((p / ${CELL} / exp2(l1) + .5) / ${LT}., l1);
   vec4 gd = mix(textureLod(grad, u0, 0.), textureLod(grad, u1, 0.), lk); vec2 mk = mix(textureLod(masks, u0, 0.), textureLod(masks, u1, 0.), lk).rg;
   float cav = dot(mix(textureLod(cavity, u0, 0.).rg, textureLod(cavity, u1, 0.).rg, lk), scale), h0 = rel.z + eyeZ, soft = lod;

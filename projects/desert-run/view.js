@@ -134,14 +134,16 @@ export function makeView(canvas, own, dress) {
         } gl.frontFace(gl.CCW);
       };
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND);
-      // ---- shadows: 0 the car, 1 the ground around it, 2 the wide one, drawn anew only when the car has moved on
+      // ---- shadows: 0 the car alone, 1 land and plants around it, 2 the same but wide, drawn anew only when the car has moved on
       const cas = new Float32Array(48); gl.viewport(0, 0, size, size); gl.enable(gl.POLYGON_OFFSET_FILL); const redo = !wide.at || Math.hypot(wide.at[0] - f.car[0], wide.at[1] - f.car[1]) > 12; if (redo) wide.at = [f.car[0], f.car[1], f.car[2]];
       for (const c of [0, 1, 2]) {
-        const at = c === 2 ? wide.at : f.car, r = [3.4, 23, 120][c], D = [9, 60, 260][c], st = 2 * r / size, wx = Math.round(dot(at, sr) / st) * st - dot(eye, sr), wy = Math.round(dot(at, su) / st) * st - dot(eye, su), wz = dot([at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], S);
+        const at = c === 2 ? wide.at : f.car, r = [3.4, 23, 120][c], D = [9, 260, 260][c], st = 2 * r / size, wx = Math.round(dot(at, sr) / st) * st - dot(eye, sr), wy = Math.round(dot(at, su) / st) * st - dot(eye, su), wz = dot([at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], S);
         const v = new Float32Array([sr[0], su[0], S[0], 0, sr[1], su[1], S[1], 0, sr[2], su[2], S[2], 0, -wx, -wy, -wz, 1]), p = new Float32Array([1 / r, 0, 0, 0, 0, 1 / r, 0, 0, 0, 0, -1 / D, 0, 0, 0, 0, 1]);
         for (let k = 0; k < 4; ++k) { const e = k === 3 ? .5 : 0; cas[c * 16 + k * 4] = .5 * v[k * 4] / r + e; cas[c * 16 + k * 4 + 1] = .5 * v[k * 4 + 1] / r + e; cas[c * 16 + k * 4 + 2] = -.5 * v[k * 4 + 2] / D + e; cas[c * 16 + k * 4 + 3] = +(k === 3); }
-        if (c === 2 && !redo) continue; gl.bindFramebuffer(gl.FRAMEBUFFER, fb[c]); gl.clear(gl.DEPTH_BUFFER_BIT); gl.polygonOffset(c ? 2 : 1.5, 3); gl.disable(gl.CULL_FACE); if (c < 2) { cam(P.partDark, v, p); drawParts(P.partDark); }
-        if (c) { gather(eye, (x, y, w) => Math.hypot(x + w / 2 + eye[0] - at[0], y + w / 2 + eye[1] - at[1]) < r + 14, c === 1 ? 14 : 0); cam(P.plantDark, v, p); drawPlants(P.plantDark); gl.enable(gl.CULL_FACE); setGround(P.groundDark, v, p); for (const b of blocks) if (c === 1 ? !b.L : b.L < 4) block(b); }
+        if (c === 2 && !redo) continue; gl.bindFramebuffer(gl.FRAMEBUFFER, fb[c]); gl.clear(gl.DEPTH_BUFFER_BIT); gl.polygonOffset(c ? 2 : 1.5, 3); gl.disable(gl.CULL_FACE); if (!c) { cam(P.partDark, v, p); drawParts(P.partDark); }
+        if (c) { gather(eye, (x, y, w) => Math.hypot(x + w / 2 + eye[0] - at[0], y + w / 2 + eye[1] - at[1]) < r + 14, c === 1 ? 14 : 0); cam(P.plantDark, v, p); drawPlants(P.plantDark); gl.enable(gl.CULL_FACE); setGround(P.groundDark, v, p); for (const b of blocks) if (b.L < 4) {                     // the land that lies towards the sun, too: hills throw their shade from far away
+          const x = b.x0 + shift[0] + b.w / 2, y = b.y0 + shift[1] + b.w / 2, zm = (z0 + z1) / 2, e = b.w / 2, h = (z1 - z0) / 2; if (Math.abs(x * sr[0] + y * sr[1] + zm * sr[2] - wx) < r + e * (Math.abs(sr[0]) + Math.abs(sr[1])) + h * Math.abs(sr[2]) && Math.abs(x * su[0] + y * su[1] + zm * su[2] - wy) < r + e * (Math.abs(su[0]) + Math.abs(su[1])) + h * Math.abs(su[2])) block(b);
+        } }
       }
       gl.disable(gl.POLYGON_OFFSET_FILL); gl.enable(gl.CULL_FACE);
       // ---- solid things
