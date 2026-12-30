@@ -149,6 +149,12 @@ export const STAMP_FS = HEAD + 'in vec2 uv, k; uniform sampler2D stamp; out vec4
 // ---------------------------------------------------------------- things in the air
 const CORNER = 'vec2 k = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;';
 const DARK = `float dark(vec3 rel) { vec3 q = (cascade[0] * vec4(rel, 1.)).xyz, a = abs(q - .5); return max(a.x, max(a.y, a.z)) < .49 ? mix(.12, 1., texture(shadowMap, vec4(q.xy, 0., q.z))) : 1.; }\nvec3 dusty(vec3 c) { return mix(vec3(dot(c, vec3(.3, .6, .1))), c, .72); }\n`;                  // one look at the shadow of the car
+const HULL = `uniform mat4 hull;                                                // the car, relative to the eye. Dust is flat pictures: where one cuts through the car, nothing of it may show inside. The same shape as Hull in ../core/dirt.h
+float clearOf(vec3 rel) {
+  vec3 q = transpose(mat3(hull)) * (rel - hull[3].xyz); float roof = .80 + .40 * smoothstep(-2., -.7, q.x) * (1. - smoothstep(.15, .75, q.x)), y = abs(q.y);
+  float g = max(max(max(abs(q.x + .1) - 2.28, y - .92 + .22 * clamp((q.z - .75) / .4, 0., 1.)), max(q.z - roof, .3 * smoothstep(1.3, 1.9, abs(q.x)) - q.z)), min(.5 - length(vec2(abs(q.x) - 1.4, q.z)), y - .55)); return smoothstep(0., .22, g);
+}
+`;
 export const GRAIN_VS = HEAD + COMMON + DARK + `
 layout(location = 0) in vec4 at; layout(location = 1) in vec3 way; layout(location = 2) in vec4 col; uniform mat4 view, proj; uniform float px; out vec2 r; flat out vec4 c; flat out float sun;
 void main() {
@@ -166,36 +172,36 @@ export const CLOD_FS = HEAD + COMMON + 'in vec3 rel; flat in vec3 c; out vec4 o;
 // smoke solver frames, lit from any side
 export const DUST_VS = HEAD + `
 layout(location = 0) in vec4 at; layout(location = 1) in vec4 how; layout(location = 2) in vec4 col; layout(location = 3) in float sun;             // place, size | turn, mirror, frame, which | colour, cover | sunlight that gets here
-uniform mat4 view, proj; out vec2 uv; out float z; flat out vec4 c, f; flat out vec3 lx, ly; flat out vec4 lz;
+uniform mat4 view, proj; out vec2 uv; out float z; out vec3 rel; flat out vec4 c, f; flat out vec3 lx, ly; flat out vec4 lz;
 const vec3 SUN = vec3(${SUN});
 void main() {
   ${CORNER} vec3 Z = -normalize(at.xyz), X = normalize(cross(vec3(0., 0., 1.), Z)), Y = cross(Z, X); float cs = cos(how.x), sn = sin(how.x); vec3 x = (X * cs + Y * sn) * how.y, y = Y * cs - X * sn;
-  uv = vec2(.5 + .5 * k.x, .5 - .5 * k.y); vec3 p = at.xyz + .5 * at.w * (x * k.x + y * k.y); vec4 e = view * vec4(p, 1.); z = -e.z; gl_Position = proj * e; if (z < .3 && dot(at.xyz, at.xyz) < 1.) gl_Position = vec4(2.);
+  uv = vec2(.5 + .5 * k.x, .5 - .5 * k.y); vec3 p = at.xyz + .5 * at.w * (x * k.x + y * k.y); rel = p; vec4 e = view * vec4(p, 1.); z = -e.z; gl_Position = proj * e; if (z < .3 && dot(at.xyz, at.xyz) < 1.) gl_Position = vec4(2.);
   vec3 l = vec3(dot(SUN, x), dot(SUN, y), dot(SUN, Z)), w = l * l; lx = vec3(max(l.x, 0.) * l.x, max(-l.x, 0.) * -l.x, max(l.y, 0.) * l.y); ly = vec3(max(-l.y, 0.) * -l.y, max(l.z, 0.) * l.z, max(-l.z, 0.) * -l.z);
   c = vec4(mix(vec3(dot(col.rgb, vec3(.3, .6, .1))), col.rgb, .8), col.a); f = vec4(how.z, how.w, sun, 0.); lz = vec4(y.z, Z);
 }`;
-export const DUST_FS = HEAD + COMMON + `
-in vec2 uv; in float z; flat in vec4 c, f; flat in vec3 lx, ly; flat in vec4 lz; out vec4 o; uniform sampler2D a0, b0, a1, b1, depth; uniform vec2 lens, size;       // a: right left up + density, b: down front back
+export const DUST_FS = HEAD + COMMON + HULL + `
+in vec2 uv; in float z; in vec3 rel; flat in vec4 c, f; flat in vec3 lx, ly; flat in vec4 lz; out vec4 o; uniform sampler2D a0, b0, a1, b1, depth; uniform vec2 lens, size;       // a: right left up + density, b: down front back
 float eyeZ(vec2 u) { float d = textureLod(depth, u, 0.).r; return lens.x / (d - lens.y); }
 void main() {
   float t = clamp(f.x, 0., 62.98), k0 = floor(t); t -= k0; vec2 q = clamp(uv, .004, .996), u0 = (q + vec2(mod(k0, 8.), floor(k0 / 8.))) / 8., u1 = (q + vec2(mod(k0 + 1., 8.), floor((k0 + 1.) / 8.))) / 8., dx = dFdx(uv) / 8., dy = dFdy(uv) / 8.; vec4 A; vec3 B;
   if (f.y < .5) A = mix(textureGrad(a0, u0, dx, dy), textureGrad(a0, u1, dx, dy), t); else A = mix(textureGrad(a1, u0, dx, dy), textureGrad(a1, u1, dx, dy), t);
-  float d = clamp(clamp(smoothstep(0., .55, A.a) * mix(A.a, 1., .35), 0., 1.) * c.a, 0., 1.) * clamp((eyeZ(gl_FragCoord.xy / size) - z) / .7, 0., 1.) * smoothstep(.9, 6.5, z); if (d < .002) discard;
+  float d = clamp(clamp(smoothstep(0., .55, A.a) * mix(A.a, 1., .35), 0., 1.) * c.a, 0., 1.) * clamp((eyeZ(gl_FragCoord.xy / size) - z) / .7, 0., 1.) * smoothstep(.9, 6.5, z) * clearOf(rel); if (d < .002) discard;
   if (f.y < .5) B = mix(textureGrad(b0, u0, dx, dy), textureGrad(b0, u1, dx, dy), t).rgb; else B = mix(textureGrad(b1, u0, dx, dy), textureGrad(b1, u1, dx, dy), t).rgb;
   float s = pow(clamp(dot(lx, A.rgb) + dot(ly, B), 0., 1.), 1.5) * 1.25, g = .55, ph = mix(1., (1. - g * g) / pow(1. + g * g + 2. * g * dot(SUN, lz.yzw), 1.5), .45);                // dust glows towards the sun
   float w = abs(lz.x), up = mix(B.g, lz.x > 0. ? A.b : B.g, w), dn = mix(B.g, B.r, w);
   o = vec4(c.rgb * .84 * (SUNC * .85 * s * ph * f.z + AIR * (.15 + .85 * up) + LOW * dn * .8) * d, d);
 }`;
 export const SHEET_VS = HEAD + COMMON + DARK + `
-layout(location = 0) in vec4 at; layout(location = 1) in vec4 way; layout(location = 2) in vec4 col; layout(location = 3) in vec2 how; uniform mat4 view, proj; out vec2 uv; out float z; flat out vec4 c; flat out vec3 f; flat out vec3 X, Y, Z;
+layout(location = 0) in vec4 at; layout(location = 1) in vec4 way; layout(location = 2) in vec4 col; layout(location = 3) in vec2 how; uniform mat4 view, proj; out vec2 uv; out float z; out vec3 rel; flat out vec4 c; flat out vec3 f; flat out vec3 X, Y, Z;
 void main() {
   ${CORNER} Z = -normalize(at.xyz); Y = way.xyz / max(length(way.xyz), 1e-4); X = cross(Y, Z); X /= max(length(X), 1e-3); if (at.w < 0.) X = -X; uv = vec2(.5 + .5 * k.x, .5 - .5 * k.y);
-  vec4 e = view * vec4(at.xyz + .5 * (X * k.x * abs(at.w) + Y * k.y * way.w), 1.); z = -e.z; gl_Position = proj * e; c = vec4(dusty(col.rgb), col.a); f = vec3(how, dark(at.xyz));
+  rel = at.xyz + .5 * (X * k.x * abs(at.w) + Y * k.y * way.w); vec4 e = view * vec4(rel, 1.); z = -e.z; gl_Position = proj * e; c = vec4(dusty(col.rgb), col.a); f = vec3(how, dark(at.xyz));
 }`;
-export const SHEET_FS = HEAD + COMMON + `
-in vec2 uv; in float z; flat in vec4 c; flat in vec3 f; flat in vec3 X, Y, Z; out vec4 o; uniform sampler2D spray, depth, haze_; uniform vec2 lens, size;
+export const SHEET_FS = HEAD + COMMON + HULL + `
+in vec2 uv; in float z; in vec3 rel; flat in vec4 c; flat in vec3 f; flat in vec3 X, Y, Z; out vec4 o; uniform sampler2D spray, depth, haze_; uniform vec2 lens, size;
 void main() {
-  vec4 t = texture(spray, (clamp(uv, .01, .99) + vec2(mod(f.x, 2.), floor(f.x / 2.))) * .5); float d = textureLod(depth, gl_FragCoord.xy / size, 0.).r, a = clamp(smoothstep(f.y, f.y + .95, t.a) * c.a, 0., 1.) * clamp((lens.x / (d - lens.y) - z) / .18, 0., 1.) * smoothstep(.6, 2.6, z) * (1. - .8 * textureLod(haze_, gl_FragCoord.xy / size, 0.).a); if (a < .002) discard;
+  vec4 t = texture(spray, (clamp(uv, .01, .99) + vec2(mod(f.x, 2.), floor(f.x / 2.))) * .5); float d = textureLod(depth, gl_FragCoord.xy / size, 0.).r, a = clamp(smoothstep(f.y, f.y + .95, t.a) * c.a, 0., 1.) * clamp((lens.x / (d - lens.y) - z) / .18, 0., 1.) * smoothstep(.6, 2.6, z) * clearOf(rel) * (1. - .8 * textureLod(haze_, gl_FragCoord.xy / size, 0.).a); if (a < .002) discard;
   vec2 r = uv * 2. - 1.; vec3 n = normalize(X * r.x - Y * r.y + Z * .8); o = vec4(c.rgb * .95 * (.45 + t.r) * (SUNC * .85 * (.30 + .55 * max(dot(n, SUN), 0.)) * .55 * f.z + AIR * (.7 + .3 * n.z) + LOW * (.6 - .4 * n.z)) * a, a);
 }`;
 

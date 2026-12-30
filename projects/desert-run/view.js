@@ -160,10 +160,10 @@ export function makeView(canvas, own, dress) {
       // ---- dust at half size, then the sheets of dirt over it
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); const onto = t => { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.f : null); gl.viewport(0, 0, t ? t.w : f.w, t ? t.h : f.h); }, full = () => { gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3); };
       if (dustFlow.n) {
-        onto(R.half); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); cam(P.dust, view, proj); gl.uniform2fv(P.dust.lens, lens); gl.uniform2f(P.dust.size, R.half.w, R.half.h); gl.bindVertexArray(dustFlow.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, dustFlow.n);
+        onto(R.half); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); cam(P.dust, view, proj); gl.uniformMatrix4fv(P.dust.hull, false, f.hull); gl.uniform2fv(P.dust.lens, lens); gl.uniform2f(P.dust.size, R.half.w, R.half.h); gl.bindVertexArray(dustFlow.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, dustFlow.n);
         onto(R.hdr); gl.colorMask(true, true, true, false); gl.useProgram(P.join.p); gl.uniform2fv(P.join.lens, lens); gl.uniform2f(P.join.half_, R.half.w, R.half.h); full();
       }
-      if (sheetFlow.n) { onto(R.hdr); gl.colorMask(true, true, true, false); cam(P.sheet, view, proj); gl.uniform2fv(P.sheet.lens, lens); gl.uniform2f(P.sheet.size, f.w, f.h); gl.bindVertexArray(sheetFlow.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, sheetFlow.n); }
+      if (sheetFlow.n) { onto(R.hdr); gl.colorMask(true, true, true, false); cam(P.sheet, view, proj); gl.uniformMatrix4fv(P.sheet.hull, false, f.hull); gl.uniform2fv(P.sheet.lens, lens); gl.uniform2f(P.sheet.size, f.w, f.h); gl.bindVertexArray(sheetFlow.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, sheetFlow.n); }
       gl.colorMask(true, true, true, true); gl.disable(gl.BLEND);
       // ---- motion of the camera, glow, film
       const now = mul(proj, view), e = prev.eye ?? eye; onto(R.flat); gl.useProgram(P.blur.p); gl.uniform2fv(P.blur.lens, lens); gl.uniform2f(P.blur.tanv, f.tan * asp, f.tan); gl.uniformMatrix4fv(P.blur.view, false, view); gl.uniformMatrix4fv(P.blur.was, false, prev.m && prev.eye ? prev.m : now); gl.uniform3f(P.blur.went, eye[0] - e[0], eye[1] - e[1], eye[2] - e[2]); gl.uniform1f(P.blur.shutter, f.blur); full(); prev.eye = [...eye]; prev.m = now;

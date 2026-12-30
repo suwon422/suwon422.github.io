@@ -200,7 +200,7 @@ function frame(now) {
   if (cut) cutAt = true; read(); if (!land.want) stream(car.x, car.y);
   const tan = camera(dt); if (!hold) soil(Math.min(dt, .05) * U.time); const n = m.pose(+hold, ...eye); m.shell(n, +hold, ...eye); const M = mem(Float32Array, m.mats(), list.length * 16), parts = [];
   list.forEach((mesh, i) => { if (!U.panels && /^Car(Panels|Glass)/.test(mesh) || !U.interior && /^Car(Interior|Steer)/.test(mesh)) return; parts.push({ mesh, m: M.subarray(i * 16, i * 16 + 16), clear: mesh === 'CarGlass' }); });
-  view.draw({ w: res.w, h: res.h, eye, to: at, view: cam.view, tan, car: [car.x, car.y, car.z, car.yaw], relief: 1, rough: 1, parts, bare: !U.plants, steps: [1, 8, 14][U.grains], rays: [0, 4, 9][U.grains], blur: U.blur && !cutAt ? clamp(SHUTTER * U.time / Math.max(dt, .004), 0, .6) : 0, seen: +(Q.get('seen') ?? 2.75) }); cutAt = false;
+  view.draw({ w: res.w, h: res.h, eye, hull: M.slice(n * 16, n * 16 + 16), to: at, view: cam.view, tan, car: [car.x, car.y, car.z, car.yaw], relief: 1, rough: 1, parts, bare: !U.plants, steps: [1, 8, 14][U.grains], rays: [0, 4, 9][U.grains], blur: U.blur && !cutAt ? clamp(SHUTTER * U.time / Math.max(dt, .004), 0, .6) : 0, seen: +(Q.get('seen') ?? 2.75) }); cutAt = false;
   if (++tick % 4 === 0) dash(); perf.cpu += (performance.now() - t0 - perf.cpu) * .05; ++perf.frames;
 }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); die(Error('The graphics device was reset. Please reload the page.')); });
