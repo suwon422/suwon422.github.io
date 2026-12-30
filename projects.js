@@ -12,6 +12,7 @@ const SITE = {
 const TOPICS = [
   { name: '숲', color: '#17402c' },
   { name: '서스펜션', color: '#1d3a57' },
+  { name: '오프로드', color: '#8f4524' },
 ]
 
 // 작품을 넣으면 그 주제 아래에 하나씩 나온다. 위에 적은 작품이 먼저 나온다.
@@ -106,5 +107,16 @@ const PROJECTS = [
     thumb: 'thumbs/crawler-truck.jpg',
     color: '#1d3a57',
     play: 'projects/crawler-truck/',
+  },
+  {
+    id: 'desert-run',
+    topic: '오프로드',
+    title: '사막 달리기',
+    kind: '언리얼 주행 영상',
+    date: '2026.12',
+    summary: '모래와 흙, 자갈이 섞인 사막 길. 바퀴마다 흙먼지와 흙덩이가 튀고 지나간 자국이 땅에 남습니다.',
+    thumb: 'thumbs/desert-run.jpg',
+    color: '#8f4524',
+    play: 'projects/desert-run/',
   },
 ]
