@@ -193,6 +193,7 @@ function frame(now) {
   requestAnimationFrame(frame); const raw = now - last, dt = clamp(raw / 1000, 0, .1), t0 = performance.now(); last = now;
   if (raw < 1500) { perf.ms += (raw - perf.ms) * (1 - Math.exp(-raw / 300)); res.slow = perf.ms > 24 ? res.slow + raw : 0; if (res.slow > 1500 && res.k > .55 && !Q.has('fixed')) { res.k *= .85; res.slow = 0; } } size();
   const c = controls(dt), hold = land.loading;
+  if (U.pilot && Math.abs(c.steer) + Math.abs(c.gas) > .3) { U.pilot = false; refresh(); }                                    // whoever takes the wheel keeps it: the autopilot returns with F only
   if (!hold) {
     const p0 = performance.now(), pilot = U.pilot && Math.abs(c.steer) + Math.abs(c.gas) < .02; if (!U.pilot && !c.gas && Math.abs(car.speed) < .8) c.hand = 1; /* parked: do not roll down the slope */ if (!m.drive(Math.min(dt, .05) * U.time, c.steer, c.gas, c.hand, +pilot, U.speed / 3.6)) { cut = true; dress(); }
     perf.phys += (performance.now() - p0 - perf.phys) * .05;
