@@ -1,5 +1,5 @@
 import { makeView } from './view.js';
-import { MATS, PAINT } from './car_look.js';
+import { MATS, PAINT, SKINS } from '../prerunner/car/look.js';
 import { sidebar, keyTaken } from '../blender-ui/ui.js';
 
 // Desert Run, played in the browser. The page, the input and the streaming of the ground are those of the Prerunner (car.js); the physics is the C++ of ../../unreal.
@@ -14,7 +14,7 @@ const bar = (t, k) => { $('#msg').textContent = t; $('#bar i').style.width = k *
 
 // ---------------------------------------------------------------- physics module and its workers
 bar('Loading physics', .05);
-let view; try { view = makeView(canvas, MATS, PAINT); } catch (e) { die(e); throw e; }
+let view; try { view = makeView(canvas, MATS, PAINT, SKINS); } catch (e) { die(e); throw e; }
 const none = () => 0, code = await fetch('baja.wasm').then(r => { if (!r.ok) throw Error('baja.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
 const m = (await WebAssembly.instantiate(code, { wasi_snapshot_preview1: { fd_close: none, fd_seek: none, fd_write: none } })).exports; m._initialize();
 const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([0, 10, S.down, S.level, S.steer, S.power, S.grip]);
@@ -210,7 +210,7 @@ canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); die(Error
 for (const [k, v] of Q) { if (k === 'view') U.view = clamp(+v | 0, 0, VIEWS.length - 1); if (k === 'pilot') { U.pilot = v !== '0'; if (+v) U.speed = clamp(+v, 5, 120); } if (k === 'dust' || k === 'spray') U[k] = +v / 100; }
 menu(!matchMedia('(max-width:900px),(max-height:520px)').matches); refresh();
 try {
-  bar('Loading parts and materials', .15); const goods = Promise.all([view.images(), view.plant('data/plants.gz'), ...['car', 'DWF', 'PHR', 'common'].map(n => view.pack(`data/${n}.gz`))]), growing = new Promise(r => planted = r);
+  bar('Loading parts and materials', .15); const goods = Promise.all([view.images(), view.plant('data/plants.gz'), view.pack('../prerunner/car/car.gz'), view.skin('../prerunner/car/'), ...['DWF', 'PHR', 'common'].map(n => view.pack(`data/${n}.gz`))]), growing = new Promise(r => planted = r);
   build(); await goods; m.laps(); await new Promise(r => { const t = setInterval(() => { if (!land.loading) { clearInterval(t); r(); } }, 15); });
   bar('Placing bushes', .97); crew[0].postMessage({ scatter: 1 }); await growing; for (const w of crew.slice(0, -1)) more(w); first = false; $('#load').hidden = true; document.body.classList.add('on'); last = performance.now(); requestAnimationFrame(frame);
 } catch (e) { die(e); }

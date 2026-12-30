@@ -7,7 +7,7 @@ export const look = (eye, to) => {                                              
   let r = [f[1], -f[0], 0]; l = Math.hypot(...r) || 1; r = r.map(v => v / l); const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
   return new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1]);
 };
-export function makeView(canvas, own, dress) {
+export function makeView(canvas, own, dress, skins) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' }); if (!gl) throw Error('This browser does not support WebGL2.');
   if (!gl.getExtension('EXT_color_buffer_float')) throw Error('This graphics card cannot draw to float pictures (EXT_color_buffer_float).');
   const program = (vs, fs) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); p[t] = h; } gl.linkProgram(p); return p; };
@@ -37,6 +37,11 @@ export function makeView(canvas, own, dress) {
     make('a' + i); const u = unit['a' + i], [a, d] = await Promise.all([load(`data/puff${i}a.webp`), load(`data/puff${i}d.webp`)]), w = a.width, c = new OffscreenCanvas(w, w).getContext('2d', { willReadFrequently: true }); c.drawImage(a, 0, 0); const o = c.getImageData(0, 0, w, w); c.drawImage(d, 0, 0); const q = c.getImageData(0, 0, w, w).data; for (let j = 0; j < q.length; j += 4) o.data[j + 3] = q[j]; put([u, w, w, new Uint8Array(o.data.buffer)], true);
   };
   const images = () => Promise.all([...['sand', 'grav', 'trail'].map(n => image(n + 'C', `data/${n}_c.webp`, true)), image('rockC', 'data/rock_c.webp', true), packed('grains', ['sand', 'grav', 'trail'].map(n => `data/${n}_h.webp`)).then(p => put(p)), ...['splat', 'roll', 'slide', 'churn'].map(n => image('stamp_' + n, `data/${n}.webp`)), puff(0), puff(1), image('b0', 'data/puff0b.webp', false, true), image('b1', 'data/puff1b.webp', false, true), image('spray', 'data/spray.webp', false, true), image('tall', 'data/tall.webp', true), image('dry', 'data/dry.webp', true)]);
+
+  const skin = async base => {                                                   // the car: colour + occlusion, normal + roughness + metal, one pair a sheet
+    make('skin', TA); const u = unit.skin, n = matchMedia('(pointer:coarse)').matches ? 1024 : 2048, b = await Promise.all(skins.flatMap(s => ['_c', '_n'].map(async k => { const r = await fetch(base + s + k + '.webp'); if (!r.ok) throw Error(s + k + ' ' + r.status); return createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', resizeWidth: n, resizeHeight: n }); })));
+    gl.activeTexture(gl.TEXTURE0 + u); gl.texStorage3D(TA, Math.log2(n) - 3, gl.RGBA8, n, n, b.length); b.forEach((m, i) => { gl.texSubImage3D(TA, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, m); m.close(); }); gl.generateMipmap(TA); par(TA, { MIN_FILTER: 'LINEAR_MIPMAP_LINEAR' }); if (aniso) gl.texParameterf(TA, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+  };
 
   // ---- targets that follow the size of the window: many samples -> one, half size dust, the picture on its way out
   const R = { w: 0 }, scene = fbo(), rbC = gl.createRenderbuffer(), rbD = gl.createRenderbuffer(), samples = Math.min(4, Math.max(0, ...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)));
@@ -76,7 +81,7 @@ export function makeView(canvas, own, dress) {
   const unzip = async url => { const r = await fetch(url); if (!r.ok) throw Error(url + ' ' + r.status); return new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); }, meshes = new Map(), plants = new Map();
   const pack = async url => {
     const u = await unzip(url), hl = new DataView(u.buffer).getUint32(0, true); let p = 4 + hl; const planes = (n, w) => { const o = new Uint8Array(n * w); for (let c = 0; c < w; ++c) { let q = 0; for (let i = 0; i < n; ++i) o[i * w + c] = q = q + u[p++] & 255; } return o; };
-    for (const [name, nv, ni, ext, x, y, z] of JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + hl)))) { const vb = planes(nv, 12), ib = planes(ni, 2); meshes.set(name, { n: ni, box: [x, y, z, ext], vao: vao(() => { buffer(vb); buffer(ib, gl.ELEMENT_ARRAY_BUFFER); attr(0, 3, gl.UNSIGNED_SHORT, true, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, 12, 6); attr(2, 2, gl.SHORT, true, 12, 8); }) }); }
+    for (const [name, nv, ni, ext, x, y, z, w = 12, iw = 2] of JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + hl)))) { const vb = planes(nv, w), ib = planes(ni, iw); meshes.set(name, { n: ni, wide: iw === 4, box: [x, y, z, ext], vao: vao(() => { buffer(vb); buffer(ib, gl.ELEMENT_ARRAY_BUFFER); attr(0, 3, gl.UNSIGNED_SHORT, true, w, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, w, 6); attr(2, 2, gl.SHORT, true, w, 8); if (w > 12) attr(3, 2, gl.UNSIGNED_SHORT, true, w, 12); }) }); }
   };
   const garden = { cells: new Map(), out: new Map() }, KIND = ['Tall0', 'Tall1', 'Tall2', 'Tall3', 'Dry0', 'Dry1', 'Dry2', 'Stone0', 'Stone1', 'Stone2', 'Stone3'], REACH = k => k < 4 ? 260 : k < 7 ? 130 : 70;
   const plant = async url => {
@@ -106,7 +111,7 @@ export function makeView(canvas, own, dress) {
   const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2'), asked = [];
 
   return {
-    gl, stats, pack, images, plant, sow, meshes, unit, cut() { prev.eye = null; wide.at = null; },
+    gl, stats, pack, images, skin, plant, sow, meshes, unit, cut() { prev.eye = null; wide.at = null; },
     range(lo, hi) { zlo = lo; zhi = hi; },
     upload(L, x, y, n, heights, grads, masks, cavity) { for (const [u, f, t, d] of [['height', gl.RG, F, heights], ['grad', gl.RGBA, gl.HALF_FLOAT, grads], ['masks', gl.RGBA, gl.UNSIGNED_BYTE, masks], ['cavity', gl.RG, gl.HALF_FLOAT, cavity]]) if (d) { gl.activeTexture(gl.TEXTURE0 + unit[u]); gl.texSubImage3D(TA, 0, x, y, L, n, n, 1, f, t, d); } },
     // the whole map at half a metre: one 64 x 64 block (slope x, slope y, rock, hollow), or the end of it
@@ -130,7 +135,7 @@ export function makeView(canvas, own, dress) {
       const drawParts = (u, glass = false) => {
         for (const { mesh, m, clear = false } of f.parts) {
           const g = meshes.get(mesh); if (!g || clear !== glass) continue; const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
-          gl.frontFace(det < 0 ? gl.CW : gl.CCW); gl.uniformMatrix4fv(u.model, false, m); gl.uniform4fv(u.box, g.box); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.n, gl.UNSIGNED_SHORT, 0); ++stats.draws; stats.tris += g.n / 3;
+          gl.frontFace(det < 0 ? gl.CW : gl.CCW); gl.uniformMatrix4fv(u.model, false, m); gl.uniform4fv(u.box, g.box); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.n, g.wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0); ++stats.draws; stats.tris += g.n / 3;
         } gl.frontFace(gl.CCW);
       };
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND);

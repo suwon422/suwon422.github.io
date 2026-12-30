@@ -1,34 +1,11 @@
 import { makeView } from '../suspension-lab/render.js';
 import { sidebar, keyTaken } from '../blender-ui/ui.js';
+import { MATS, PAINT, SKINS } from './car/look.js';
 
 // The Prerunner. Renderer, suspension parts, ground textures and the ground worker are those of ../suspension-lab/, the sidebar is ../blender-ui/.
 // ---------------------------------------------------------------- names, from the Unreal version
 const MAPS = ['Proving Ground', 'Road', 'Dirt Trail', 'Rock Field', 'Mountain'], LAB = '../suspension-lab/';
 const VIEWS = [['Chase', [.1, 0, .4], 0, -12, 7.6, 0], ['Three-Quarter', [.1, 0, .25], 28, -13, 7.4, 0], ['Front Left Wheel', [1.3, .55, -.12], 128, -8, 2.3, 1], ['Front Axle', [1.35, 0, -.05], 166, -10, 3.3, 1], ['Rear Left Wheel', [-1.35, .55, -.12], 52, -8, 2.3, 1], ['Rear Axle', [-1.4, 0, -.05], -14, -10, 3.3, 1], ['Side', [-.1, 0, .1], 90, -3, 6.6, 1], ['Top', [-.1, 0, 0], 0, -88, 8, 1], ['Below', [0, 0, -.1], 25, 9, 4.4, 1], ['Driver', [-.17, .435, .72], 0, -4, 0, 1]];
-// colour, metal, roughness, wear: Arm Steel Rubber Alu Spring Iron Caliper Bolt Mount Patina PaintFender PaintHood BlackMetal Plastic Letter DarkSteel Skid Chrome Interior Fabric Glass Lens TailLamp WheelMetal GrilleCard, as in ../unreal
-const MATS = [[.026, .026, .027, .5, .44, .5], [.34, .33, .31, 1, .38, .5], [.018, .017, .016, 0, .82, .6], [.34, .33, .31, 1, .38, .5], [.34, .33, .31, 1, .38, .5], [.34, .33, .31, 1, .38, .5], [.026, .026, .027, .5, .44, .5], [.34, .33, .31, 1, .38, .5], [.026, .026, .027, .5, .44, .5], [.2, .15, .1, .25, .5, 0], [.2, .15, .1, .25, .5, 0], [.2, .15, .1, .25, .5, 0], [.026, .026, .027, .5, .44, .5], [.015, .015, .016, 0, .62, .3], [.62, .6, .56, 0, .7, .4], [.1, .1, .1, .8, .5, .5], [.27, .26, .24, 1, .48, .6], [.75, .75, .75, 1, .12, .1], [.034, .033, .032, 0, .8, .4], [.03, .03, .032, 0, .95, 0], [.02, .026, .027, 0, .04, 0], [.8, .84, .88, 0, .06, 0], [.45, .01, .008, 0, .2, .1], [.02, .02, .021, .7, .38, .4], [.012, .012, .013, .5, .45, 0]];
-// old paint and rust, the M_Paint of the Unreal version: yellow in front of `split` with a chipped edge. Then grille holes and glass
-const PAINT = `
-vec3 dir(ivec3 p) { uvec3 v = uvec3(p) * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return vec3(v & 65535u) / 32767.5 - 1.; }
-float grad3(vec3 p) {
-  ivec3 i = ivec3(floor(p)); vec3 f = fract(p), u = f * f * f * (f * (f * 6. - 15.) + 10.); vec2 e = vec2(0., 1.);
-  #define D(o) dot(dir(i + ivec3(o)), f - o)
-  return mix(mix(mix(D(e.xxx), D(e.yxx), u.x), mix(D(e.xyx), D(e.yyx), u.x), u.y), mix(mix(D(e.xxy), D(e.yxy), u.x), mix(D(e.xyy), D(e.yyy), u.x), u.y), u.z) * 1.1;
-}
-float fbm(vec3 p, int n, float g) { float s = 0., a = 1., t = 0.; for (int i = 0; i < n; ++i) { s += a * grad3(p); t += a; a *= g; p = p * 2.03 + 17.3; } return .5 + .62 * s / t; }
-void dress(int k, vec3 o, inout vec4 c, inout float r, inout float alpha) {
-  if (k >= 9 && k < 12) {
-    float split = k == 9 ? 99. : k == 10 ? 1.50 : 1.12, near = clamp(1.6 - length(fwidth(o)) * 90., 0., 1.);
-    float big = fbm(o * 1.7, 4, .6), mid = fbm(o * 6.5 + 5., 4, .6), fine = near > 0. ? mix(.5, fbm(o * 60. + 9., 3, .7), near) : .5, streak = fbm(o * vec3(2.25, 2.25, 19.8), 3, .6);
-    float y = smoothstep(split - .008, split + .008, o.x + (mid - .5) * .30) * (1. - smoothstep(.71, .735, fine));
-    vec3 q = mix(vec3(.100, .083, .070), vec3(.165, .135, .112), smoothstep(.38, .62, big)); q = mix(q, vec3(.25, .225, .195), smoothstep(.52, .66, mid) * .55);
-    q = mix(q, vec3(.215, .062, .018), smoothstep(.635, .74, mid + .13 * smoothstep(.50, .78, o.z)) * .7); q = mix(q, vec3(.21, .085, .035), smoothstep(.60, .72, streak) * .35);
-    q = mix(q, vec3(.075, .055, .042), smoothstep(.56, .70, fine) * .45); q = mix(q, vec3(.27, .215, .155), (1. - smoothstep(-.02, .34, o.z)) * .62 * smoothstep(.25, .6, fine));
-    c = vec4(mix(q * .85, mix(vec3(.60, .27, .003), vec3(.70, .335, .005), smoothstep(.35, .65, big)), y), k == 9 ? .25 : 0.); r = k == 9 ? .40 + .3 * fine : .52 + .2 * fine - .20 * y;
-  }
-  if (k == 24) { float z = o.z / .016, y = o.y / .024; if (min(abs(fract(y + z) - .5), abs(fract(y - z) - .5)) > .115) discard; }
-  if (k == 20) alpha = .20; if (k == 21) alpha = .16;
-}`;
 
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), rad = Math.PI / 180;
 const DIALS = [['Downforce', 'down', 0, 100, 'Presses the car down harder the faster it goes'], ['Stay Upright', 'level', 0, 100, 'Keeps the car level when it tips or jumps'], ['Steering', 'steer', 50, 300, 'Steers faster and further'], ['Engine Power', 'power', 30, 300, 'Pulls away harder'], ['Grip', 'grip', 30, 250, 'Tyres stick harder. Low values feel like ice']], REST = { down: 0, level: 0, steer: 1, power: 1, grip: 1 };      // five overrides, not physics: Dials.h
@@ -39,7 +16,7 @@ const bar = (t, k) => { $('#msg').textContent = t; $('#bar i').style.width = k *
 
 // ---------------------------------------------------------------- physics module and its workers
 bar('Loading physics', .05);
-let view; try { view = makeView(canvas, low, true, MATS, PAINT); } catch (e) { die(e); throw e; }
+let view; try { view = makeView(canvas, low, true, MATS, PAINT, SKINS); } catch (e) { die(e); throw e; }
 const none = () => 0, code = await fetch('car.wasm').then(r => { if (!r.ok) throw Error('car.wasm ' + r.status); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { die(e); throw e; });
 const m = (await WebAssembly.instantiate(code, { wasi_snapshot_preview1: { fd_close: none, fd_seek: none, fd_write: none } })).exports; m._initialize();
 const mem = (T, p, n) => new T(m.memory.buffer, p, n), num = () => mem(Float64Array, m.num(), 256), send = () => num().set([0, 10, S.down, S.level, S.steer, S.power, S.grip]);
@@ -222,7 +199,7 @@ canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); die(Error
 for (const [k, v] of Q) { if (k === 'map') U.map = clamp(+v | 0, 0, 4); if (k === 'view') U.view = clamp(+v | 0, 0, 9); if (k === 'pilot') { U.pilot = true; if (+v) U.speed = clamp(+v, 5, 90); } }
 menu(!matchMedia('(max-width:900px),(max-height:520px)').matches); refresh();
 try {
-  bar('Loading parts and materials', .15); const goods = Promise.all([view.images(LAB + 'data/'), view.pack('data/car.gz'), ...['DWF', 'PHR', 'common'].map(n => view.pack(LAB + `data/${n}.gz`))]);
+  bar('Loading parts and materials', .15); const goods = Promise.all([view.images(LAB + 'data/'), view.pack('car/car.gz'), view.skin('car/'), ...['DWF', 'PHR', 'common'].map(n => view.pack(LAB + `data/${n}.gz`))]);
   build(); await goods; await new Promise(r => { const t = setInterval(() => { if (!land.loading) { clearInterval(t); r(); } }, 15); });
   first = false; $('#load').hidden = true; document.body.classList.add('on'); last = performance.now(); requestAnimationFrame(frame);
 } catch (e) { die(e); }

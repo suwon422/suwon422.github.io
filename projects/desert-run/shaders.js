@@ -103,11 +103,11 @@ void main() {
 
 // ---------------------------------------------------------------- car. Alpha of the picture: 0 = moves with the camera, is not blurred by its motion
 export const partVS = n => HEAD + `
-layout(location = 0) in vec3 pos; layout(location = 1) in uint mat; layout(location = 2) in vec2 oct;
+layout(location = 0) in vec3 pos; layout(location = 1) in uint mat; layout(location = 2) in vec2 oct; layout(location = 3) in vec2 uvIn; out vec2 uv;
 uniform mat4 model, view, proj; uniform vec4 box; uniform vec4 mats[${n * 2}];
 out vec3 rel, nor, spot; flat out vec4 tint; flat out vec2 surf; flat out int kind;
 void main() {
-  kind = int(mat & 255u); spot = box.xyz + pos * box.w; rel = (model * vec4(spot, 1.)).xyz; gl_Position = proj * view * vec4(rel, 1.);
+  uv = uvIn; kind = int(mat & 255u); spot = box.xyz + pos * box.w; rel = (model * vec4(spot, 1.)).xyz; gl_Position = proj * view * vec4(rel, 1.);
   vec3 n = vec3(oct, 1. - abs(oct.x) - abs(oct.y)); if (n.z < 0.) n.xy = (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.);
   mat3 m = mat3(model); nor = m * (n / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]))); tint = mats[kind * 2]; surf = mats[kind * 2 + 1].xy;
 }`;
@@ -115,8 +115,8 @@ export const partFS = dress => HEAD + COMMON + `
 in vec3 rel, nor, spot; flat in vec4 tint; flat in vec2 surf; flat in int kind; out vec4 o; uniform float clear;
 ${dress}
 void main() {
-  vec3 n = normalize(gl_FrontFacing ? nor : -nor); vec4 c = tint; float r = surf.x, a = 1.; dress(kind, spot, c, r, a);
-  if (a < 1.) a = mix(a, 1., pow(1. - abs(dot(n, normalize(rel))), 5.)); o = vec4(light(rel, n, c.rgb, c.a, r, .04, mix(.55, 1., .5 + .5 * n.z), shade(rel, n)), clear > 0. ? a : 0.);
+  vec3 n = normalize(gl_FrontFacing ? nor : -nor); vec4 c = tint; float r = surf.x, a = 1., ao = 1.; dress(kind, spot, c, r, a, n, ao);
+  if (a < 1.) a = mix(a, 1., pow(1. - abs(dot(n, normalize(rel))), 5.)); o = vec4(light(rel, n, c.rgb, c.a, r, .04, ao * mix(.55, 1., .5 + .5 * n.z), shade(rel, n)), clear > 0. ? a : 0.);
 }`;
 export const NONE_FS = HEAD + 'void main() {}';
 

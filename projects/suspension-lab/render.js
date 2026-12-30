@@ -127,14 +127,16 @@ export const look = (eye, to) => {                                              
 const ownParts = n => PART_VS.replace('mats[18]', `mats[${n * 2}]`).replace('int(mat) * 2', 'int(mat & 255u) * 2').replace('box.xyz + pos * box.w, 1.', 'box.xyz + pos * box.w + vec3(0., 0., wire * (1. / k - 1.)), 1.')
   .replace('void main() {', 'void main() {\n  float k = length(model[2].xyz), wire = mat > 255u ? (float(mat >> 8) - 128.) / 127. * .016 : 0.;').replace('dot(m[2], m[2])', '(mat > 255u ? k : k * k)');
 // dress: GLSL of `void dress(int mat, vec3 p, inout vec4 colourMetal, inout float rough, inout float alpha)`, p in the part's own metres. Parts are then two-sided, and those marked clear are blended over the picture
-const dressedVS = vs => vs.replace('void main() {', 'flat out int kind; out vec3 spot;\nvoid main() {\n  kind = int(mat & 255u); spot = box.xyz + pos * box.w;'), dressedFS = dress => HEAD + COMMON + `
+// skins: base names of picture pairs (<name>_c.webp, <name>_n.webp). Then parts carry UVs and dress also gets `inout vec3 normal, inout float occlusion` (see ../prerunner/car/look.js)
+const skinnedVS = vs => vs.replace('void main() {', 'layout(location = 3) in vec2 uvIn; out vec2 uv;\nvoid main() {\n  uv = uvIn;');
+const dressedVS = vs => vs.replace('void main() {', 'flat out int kind; out vec3 spot;\nvoid main() {\n  kind = int(mat & 255u); spot = box.xyz + pos * box.w;'), dressedFS = (dress, skins) => HEAD + COMMON + `
 in vec3 rel, nor, spot; flat in vec4 tint; flat in vec2 surf; flat in int kind; out vec4 o;
 ${dress}
 void main() {
-  vec3 n = normalize(gl_FrontFacing ? nor : -nor); vec4 c = tint; float r = surf.x, a = 1.; dress(kind, spot, c, r, a);
-  if (a < 1.) a = mix(a, 1., pow(1. - abs(dot(n, normalize(rel))), 5.)); o = vec4(film(light(rel, n, c.rgb, c.a, r, .04, 1.)), a);
+  vec3 n = normalize(gl_FrontFacing ? nor : -nor); vec4 c = tint; float r = surf.x, a = 1.${skins ? ', ao = 1.' : ''}; dress(kind, spot, c, r, a${skins ? ', n, ao' : ''});
+  if (a < 1.) a = mix(a, 1., pow(1. - abs(dot(n, normalize(rel))), 5.)); o = vec4(film(light(rel, n, c.rgb, c.a, r, .04, ${skins ? 'ao' : '1.'})), a);
 }`;
-export function makeView(canvas, low, lean = low, own = MATS, dress = null) {                             // lean: about half the ground triangles, for the game version
+export function makeView(canvas, low, lean = low, own = MATS, dress = null, skins = null) {                             // lean: about half the ground triangles, for the game version
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
   if (!gl) throw Error('This browser does not support WebGL2.');
   const program = (vs, fs) => {
@@ -146,7 +148,7 @@ export function makeView(canvas, low, lean = low, own = MATS, dress = null) {   
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error('Shader error: ' + (gl.getShaderInfoLog(p[gl.VERTEX_SHADER]) || gl.getShaderInfoLog(p[gl.FRAGMENT_SHADER]) || gl.getProgramInfoLog(p)));
     const u = { p }; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n); } return u;
   };
-  const partVS = own === MATS ? PART_VS : ownParts(own.length), shown = dress ? [dressedVS(partVS), dressedFS(dress)] : [partVS, PART_FS];
+  const partVS = own === MATS ? PART_VS : ownParts(own.length), shown = dress ? [skins ? skinnedVS(dressedVS(partVS)) : dressedVS(partVS), dressedFS(dress, skins)] : [partVS, PART_FS];
   const [ground, groundDark, part, partDark, skyP, lineP] = [[GROUND_VS, GROUND_FS], [GROUND_VS, NONE_FS], shown, [partVS, NONE_FS], [SKY_VS, SKY_FS], [LINE_VS, LINE_FS]].map(a => program(...a)).map(finish);
 
   // ---- textures
@@ -164,6 +166,12 @@ export function makeView(canvas, low, lean = low, own = MATS, dress = null) {   
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, low ? 4 : 8);
   };
   const images = base => Promise.all(['gravel_c', 'soil_c', 'gravel_n', 'soil_n'].map((n, i) => image(5 + i, base + n + '.webp')));
+
+  const skin = async base => {                                                   // all pictures of the car in one array: colour + occlusion, normal + roughness + metal, colour ...
+    const n = low ? 1024 : 2048, b = await Promise.all(skins.flatMap(s => ['_c', '_n'].map(async k => { const r = await fetch(base + s + k + '.webp'); if (!r.ok) throw Error(s + k + ' ' + r.status); return createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', resizeWidth: n, resizeHeight: n }); }))), t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + 9); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(n) - 3, gl.RGBA8, n, n, b.length); b.forEach((m, i) => { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, m); m.close(); });
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, low ? 4 : 8);
+  };
 
   // ---- ground mesh: nested rings of Q x Q cells, cut in blocks for culling
   const Q = lean ? 256 : 384, SNAP = lean ? 4 : 8, B = Q / 4, blocks = [], V = [], I = [];
@@ -188,16 +196,16 @@ export function makeView(canvas, low, lean = low, own = MATS, dress = null) {   
     const r = await fetch(url); if (!r.ok) throw Error(url + ' ' + r.status);
     const u = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()), hl = new DataView(u.buffer).getUint32(0, true); let p = 4 + hl;
     const planes = (n, w) => { const o = new Uint8Array(n * w); for (let c = 0; c < w; ++c) { let q = 0; for (let i = 0; i < n; ++i) o[i * w + c] = q = q + u[p++] & 255; } return o; };
-    for (const [name, nv, ni, ext, x, y, z] of JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + hl)))) {
-      const vb = planes(nv, 12), ib = planes(ni, 2);
-      meshes.set(name, { n: ni, box: [x, y, z, ext], vao: vao(vb, ib, () => { gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, 12, 6); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.SHORT, true, 12, 8); }) });
+    for (const [name, nv, ni, ext, x, y, z, w = 12, iw = 2] of JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + hl)))) {
+      const vb = planes(nv, w), ib = planes(ni, iw);
+      meshes.set(name, { n: ni, wide: iw === 4, box: [x, y, z, ext], vao: vao(vb, ib, () => { gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, w, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, w, 6); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.SHORT, true, w, 8); if (w > 12) { gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.UNSIGNED_SHORT, true, w, 12); } }) });
     }
   })().catch(e => { packs.delete(url); throw e; })).get(url);
 
   const mats = new Float32Array(own.length * 8); own.forEach(([r, g, b, m, k, w], i) => { const d = 1 - .38 * w; mats.set([r * d, g * d, b * d, m, Math.min(1, k * (1 + .5 * w)), 0, 0, 0], i * 8); });    // the scan the wear came from is constant
   gl.useProgram(part.p); gl.uniform4fv(part.mats, mats); gl.useProgram(lineP.p); gl.uniform3fv(lineP.tints, LINES.flat().map(v => v / 255));
   gl.useProgram(ground.p); for (const [n, u] of [['height', H], ['grad', GR], ['masks', AU], ['cavity', CV], ['gravelC', 5], ['soilC', 6], ['gravelN', 7], ['soilN', 8]]) gl.uniform1i(ground[n], u);
-  gl.useProgram(groundDark.p); gl.uniform1i(groundDark.height, H); for (const u of [ground, part]) { gl.useProgram(u.p); gl.uniform1i(u.shadowMap, SM); }
+  gl.useProgram(groundDark.p); gl.uniform1i(groundDark.height, H); for (const u of [ground, part]) { gl.useProgram(u.p); gl.uniform1i(u.shadowMap, SM); } if (skins) gl.uniform1i(part.skin, 9);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
 
   const S = [-.0643, -.0823, .9945], sr = [S[1], -S[0], 0].map((v, _, a) => v / Math.hypot(...a)), su = [sr[1] * -S[2] - sr[2] * -S[1], sr[2] * -S[0] - sr[0] * -S[2], sr[0] * -S[1] - sr[1] * -S[0]];
@@ -206,7 +214,7 @@ export function makeView(canvas, low, lean = low, own = MATS, dress = null) {   
   let zlo = [0, 0], zhi = [0, 0];
 
   return {
-    gl, stats, pack, images, meshes, snap: SNAP,
+    gl, stats, pack, images, skin, meshes, snap: SNAP,
     range(lo, hi) { zlo = lo; zhi = hi; },                                       // heights of the whole map, for culling
     // one block of the clipmap (or a whole layer), from the buffers of the physics module
     upload(L, x, y, n, heights, grads, masks, cavity) {
@@ -224,7 +232,7 @@ export function makeView(canvas, low, lean = low, own = MATS, dress = null) {   
         for (const { mesh, m, clear = false } of f.parts) {
           const g = meshes.get(mesh); if (!g || clear !== glass) continue;
           const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
-          gl.frontFace(det < 0 ? gl.CW : gl.CCW); gl.uniformMatrix4fv(u.model, false, m); gl.uniform4fv(u.box, g.box); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.n, gl.UNSIGNED_SHORT, 0); ++stats.draws; stats.tris += g.n / 3;
+          gl.frontFace(det < 0 ? gl.CW : gl.CCW); gl.uniformMatrix4fv(u.model, false, m); gl.uniform4fv(u.box, g.box); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.n, g.wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0); ++stats.draws; stats.tris += g.n / 3;
         } gl.frontFace(gl.CCW);
       };
       // ---- shadows: 0 the car, 1 the ground around it
