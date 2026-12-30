@@ -37,7 +37,7 @@ ${m.mask ? `fn mask(in:MIn)->f32{${m.mask}}
 @fragment fn fsd(v:SV){var in:MIn;in.uv=v.uv;if(mask(in)<${m.clip}){discard;}}` : ''}
 struct Mat{base:vec3f,n:vec3f,rough:f32,spec:f32,ao:f32,sss:vec3f,metal:f32};
 struct GB{@location(0) a:vec4f,@location(1) n:vec4f,@location(2) s:vec4f,@location(3) v:vec4f};
-@fragment fn fs(v:V2F,@builtin(front_facing) ff:bool)->GB{
+@fragment fn fs(v:V2F,@builtin(front_facing) ff:bool)->GB{${m.foliage || name === 'M_Branch' ? '\n  if(v.cur.z<150.+200.*fract(52.9829189*fract(dot(floor(v.pos.xy),vec2f(.06711056,.00583715)))+view.time*37.)){discard;} // leaves right in front of the camera fade away' : ''}
   var in:MIn;in.uv=v.uv;in.wp=v.wp;in.nrm=normalize(v.n);in.col=v.col;in.lp=v.lp;in.rnd=v.rnd;in.time=view.time;
   var o:Mat;o.rough=.5;o.spec=.5;o.ao=1.;o.n=vec3f(0.,0.,1.);
   {${m.body}}
