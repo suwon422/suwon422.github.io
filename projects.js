@@ -119,4 +119,15 @@ const PROJECTS = [
     color: '#8f4524',
     play: 'projects/desert-run/',
   },
+  {
+    id: 'mountain-climb',
+    topic: '오프로드',
+    title: '바위 숲길 달리기',
+    kind: '운전하는 3D 산길',
+    date: '2026.12',
+    summary: '락버기를 몰고 바위와 나무뿌리, 돌계단이 이어진 숲속 산길을 오릅니다. 바퀴마다 서스펜션이 따로 움직이며 바위를 타고 넘습니다.',
+    thumb: 'thumbs/mountain-climb.jpg',
+    color: '#4b5d2a',
+    play: 'projects/mountain-climb/',
+  },
 ]
