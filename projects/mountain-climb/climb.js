@@ -2,6 +2,7 @@ import { compactGeometry } from '../forest-mobile.js';
 import { sidebar, keyTaken } from '../blender-ui/ui.js';
 import * as W from './shaders.js';
 import SKIN from './materials.js';
+import dirt from './dirt.js';
 
 // Mountain Climb in the browser. The renderer is the one of ../forest-path/ (WebGPU); trail, plants and buggy are those of the Unreal version, the physics is its C++ (climb.wasm).
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search);
@@ -69,7 +70,7 @@ function pass(code, entries, target, { fs = 'fs', cs } = {}) {
 }
 const S = { sampler: {} }, SC = { sampler: { type: 'comparison' } };
 const Pao = pass(W.AO, { 0: UB, 1: T('depth'), 2: T('unfilterable-float') }, 'rg16float');
-const Plight = pass(W.LIGHT, { 0: UB, 1: T(), 2: T(), 3: T(), 4: T(), 5: T('depth'), 6: T(), 7: T('depth', '2d-array'), 8: T('depth', '2d-array'), 9: SC, 10: RO, 11: RO, 12: T(), 13: S, 14: T('float', '3d') }, HDR);
+const Plight = pass(W.LIGHT.replace('__SEP__', (+(Q.get('sep') ?? .35)).toFixed(3)), { 0: UB, 1: T(), 2: T(), 3: T(), 4: T(), 5: T('depth'), 6: T(), 7: T('depth', '2d-array'), 8: T('depth', '2d-array'), 9: SC, 10: RO, 11: RO, 12: T(), 13: S, 14: T('float', '3d') }, HDR);
 const fogL = { 0: UB, 1: { storageTexture: { access: 'write-only', format: HDR, viewDimension: '3d' } }, 2: T('float', '3d'), 3: S, 7: T('depth', '2d-array'), 8: T('depth', '2d-array'), 9: SC, 10: RO, 11: RO };
 const Pfog = pass(W.FOG, fogL, null, { cs: ['scatter', 'integrate'] });
 const Ptaa = pass(W.TAA, { 0: UB, 1: T(), 2: T(), 3: T(), 4: T('depth'), 5: S, 6: RO }, HDR);
@@ -80,7 +81,7 @@ const Pdown = pass(W.BLOOM, { 0: T(), 1: S }, HDR, { fs: 'down' }), Pup = pass(W
   Pup.p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [l] }), vertex: { module, entryPoint: 'fsq' }, fragment: { module, entryPoint: 'up', targets: [{ format: HDR, blend: { color: { srcFactor: 'constant', dstFactor: 'constant', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } } }] } });
   Pup.bg = r => dev.createBindGroup({ layout: l, entries: [0, 1].map(b => ({ binding: b, resource: r[b] })) });
 }
-const Ptone = pass(W.TONE, { 0: UB, 1: T(), 2: T(), 3: S, 4: RO, 5: T(), 6: T() }, 'rgba8unorm'), Pleaf = pass(W.LEAF, { 0: T() }, fmt);
+const Ptone = pass(W.TONE.replace('__SHADOW__', (+(Q.get('dark') ?? .68)).toFixed(3)).replace('__LIGHT__', (+(Q.get('bright') ?? .55)).toFixed(3)), { 0: UB, 1: T(), 2: T(), 3: S, 4: RO, 5: T(), 6: T() }, 'rgba8unorm'), Pleaf = pass(W.LEAF, { 0: T() }, fmt);
 
 // ------------------------------------------------ sky and sun: UE SkyAtmosphere parameters, marched on the CPU
 const sunDir = geo.sun.d.map(x => -x), sky = (() => {
@@ -130,6 +131,8 @@ const newTex = (w, h, mips, f) => dev.createTexture({ size: [w, h], format: FM[f
 { // small mips of every texture in one file
   const b = await dl.base; let o = 0; for (const n of pack.tex) { const h = new Uint32Array(b, o, 6), [w, hh, mips, f, skip, len] = h; o += 24; const t = newTex(w >> skip, hh >> skip, mips - skip, f); for (const _ of putMips(t, b, o, [w >> skip, hh >> skip, 0, f], 0, mips - skip)); textures[n] = t.createView(); if (skip) small[n] = { h, t, b: b.slice(o, o + len) }; o += len; }
 }
+const frameU = buf(1024, BU.UNIFORM | BU.COPY_DST), CSM = mobile ? 1024 : 2048, csmTex = dev.createTexture({ size: [CSM, CSM, 3], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+const ground = dirt({ dev, mobile, lin, bin, frameU, shadow: csmTex.createView({ dimension: '2d-array' }), cmp, origin: -144 }); textures.T_Near = ground.near; textures.T_Far = ground.far;
 say('Preparing materials', .82); await pipes; if (errors.length) fail('Shader error: ' + errors[0]);
 const bindMat = m => { m.bg = dev.createBindGroup({ layout: m.L1, entries: [{ binding: 0, resource: smpA }, ...m.tex.map((t, i) => ({ binding: i + 1, resource: textures[t] }))] }); }; for (const n in M) bindMat(M[n]);
 // the rest of the packed build, after the first picture: a few ms of uploads at a time
@@ -219,7 +222,7 @@ const routeAt = s => { const t = ((s % RN) + RN) % RN, i = Math.min(t | 0, RN - 
 
 // ------------------------------------------------ buggy
 const SETS = { // names, ranges and defaults of Settings.cpp
-  power: 1, grip: 1, steer: 1, spring: 1, damping: 1, level: 0, down: 0, crawl: 18, rear: 1, four: 1, lock: 1, voice: 0, seat: 1, far: 7, engine: .7, forest: .65, sens: 1, invert: 1 }, set = { ...SETS }, KEY = 'mountain-climb';
+  power: 1, grip: 1, steer: 1, spring: 1, damping: 1, level: 0, down: 0, crawl: 18, rear: 1, four: 1, lock: 1, dirt: 1, voice: 0, seat: 1, far: 7, engine: .7, forest: .65, sens: 1, invert: 1 }, set = { ...SETS }, KEY = 'mountain-climb';
 try { for (const [k, v] of Object.entries(JSON.parse(localStorage[KEY] || '{}'))) if (k in set && Number.isFinite(v)) set[k] = v; } catch { } const save = () => { try { localStorage[KEY] = JSON.stringify(set); } catch { } };
 const tuneCar = () => { num().set([set.rear, set.four, set.lock, set.spring, set.damping, set.down, set.level, set.steer, set.power, set.grip]); m.setup(); };
 const P = { cam: [0, 0, 0], b: null, fov: 74, tfov: 85 }, car = { p: [0, 0, 0], q: [0, 0, 0, 1], speed: 0, gear: 1, rpm: 0, down: 0, slip: 0, over: 0 };
@@ -229,6 +232,8 @@ tuneCar(); { const p = routeAt(mark); m.place(p[0], p[1], yawAt(mark)); } read()
 const names = new TextDecoder().decode(mem(Uint8Array, m.text(), m.parts())).trim().split('\n'), movers = [], lost = []; names.forEach((n, i) => { for (const k of n === 'Interior' ? [n, 'Seat', 'Driver'] : [n]) { const l = Object.keys(geo.meshes).filter(q => q.startsWith(`B:${k}:`)); if (!l.length) lost.push(k); for (const q of l) movers.push({ i, k, q: byMesh.get(geo.meshes[q]), mat: geo.meshes[q].mat, slot: draws.put(drawData(geo.meshes[q])) }); } }); if (lost.length) errors.push('missing parts ' + lost);
 const carBuf = buf(names.length * 96, BU.STORAGE | BU.COPY_DST), carBG = drawBG(carBuf), seq = upload(Uint32Array.from({ length: names.length * 2 }, (_, i) => i), BU.VERTEX), carNow = new Float32Array(names.length * 24); movers.sort((a, b) => a.mat < b.mat ? -1 : 1);
 function poseCar() { const n = m.pose(), k = mem(Float32Array, m.mats(), n * 8); for (let i = 0; i < n; i++) { const o = i * 24; carNow.copyWithin(o + 12, o, o + 12); carNow.set(k.subarray(i * 8, i * 8 + 7), o); carNow.set([1, 1, k[i * 8 + 7], .5, 1e9], o + 7); if (cut) carNow.copyWithin(o + 12, o, o + 12); } dev.queue.writeBuffer(carBuf, 0, carNow); }
+const close = new Float32Array(48), wheels = []; let speedV = [0, 0, 0]; // where tyres and belly are, for the shade under them
+function readWheels() { const a = mem(Float32Array, m.wheels(), 83), v = (i, k) => [a[i * 20 + k], a[i * 20 + k + 1], a[i * 20 + k + 2]]; for (let i = 0; i < 4; i++) { wheels[i] = { on: a[i * 20] > 0, load: a[i * 20 + 1], p: v(i, 2), n: v(i, 5), f: v(i, 8), s: v(i, 11), u: [0, 0, 0], o: [0, 0, 0] }; close.set(v(i, 14), i * 4); close.set(v(i, 17), 16 + i * 4); } speedV = [a[80], a[81], a[82]]; close.set(car.p, 32); [[1, 0, 0], [0, 1, 0], [0, 0, 1]].forEach((x, i) => close.set(Qv(car.q, x), 36 + i * 4)); }
 function drawCar(p, mat, cam, lodK, depthOnly) {
   const d = Math.max(20, Math.hypot(cam[0] - car.p[0], cam[1] - car.p[1], cam[2] - car.p[2]) - 220); p.setVertexBuffer(1, seq);
   for (const v of movers) { if (!depthOnly && set.seat === 0 && v.k === 'Driver') continue; mat(v.mat); p.setBindGroup(2, carBG, [v.slot * 256]); let l = v.q.lod[0]; for (const x of v.q.lod) if (x[2] * lodK < d) l = x; p.drawIndexed(l[1], 1, l[0], v.q.m.v, v.i * 2); if (!depthOnly) { tris += l[1] / 3; calls++; } }
@@ -236,9 +241,9 @@ function drawCar(p, mat, cam, lodK, depthOnly) {
 
 const lightBuf = buf(144, BU.STORAGE), cellBuf = buf(256 * 64 * 4, BU.STORAGE), noSpots = dev.createTexture({ size: [4, 4, 2], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }); // no lamps here
 // ------------------------------------------------ targets
-const CSM = mobile ? 1024 : 2048, csmTex = dev.createTexture({ size: [CSM, CSM, 3], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), csmV = [0, 1, 2].map(i => csmTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
+const csmV = [0, 1, 2].map(i => csmTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
 const fog3 = [0, 1, 2].map(() => dev.createTexture({ size: [160, 90, 64], dimension: '3d', format: HDR, usage: TU.STORAGE_BINDING | TU.TEXTURE_BINDING }).createView());
-const frameU = buf(1024, BU.UNIFORM | BU.COPY_DST), viewU = Array.from({ length: NV }, () => { const b = buf(224, BU.UNIFORM | BU.COPY_DST); return { b, bg: dev.createBindGroup({ layout: L0, entries: [{ binding: 0, resource: { buffer: b } }] }) }; });
+const viewU = Array.from({ length: NV }, () => { const b = buf(416, BU.UNIFORM | BU.COPY_DST); return { b, bg: dev.createBindGroup({ layout: L0, entries: [{ binding: 0, resource: { buffer: b } }] }) }; });
 const exB = upload(new Float32Array([5, .06]), BU.STORAGE | BU.COPY_SRC), hiB = buf(256, BU.STORAGE), exU = buf(32, BU.UNIFORM | BU.COPY_DST);
 let R = null, reset = 1, scale = +(Q.get('scale') || 1);
 function resize() {
@@ -273,7 +278,7 @@ function cascade(i, cam, b, tx, ty) {
 const casMat = (C, cam) => { const { sx, sy, sz, rad, ext } = C.world, d3 = q => cam[0] * q[0] + cam[1] * q[1] + cam[2] * q[2], o = new Float32Array(16), { f, r, u } = sunB; for (let i = 0; i < 3; i++) { o[i * 4] = r[i] / rad; o[i * 4 + 1] = u[i] / rad; o[i * 4 + 2] = f[i] / (2 * ext); } o[12] = (d3(r) - sx) / rad; o[13] = (d3(u) - sy) / rad; o[14] = (d3(f) - sz + ext) / (2 * ext); o[15] = 1; return o; };
 
 // ------------------------------------------------ frame
-const tune = { amb: +(Q.get('amb') ?? .5), bias: +(Q.get('bias') ?? -1.0), sky: 1, sunVol: +(Q.get('shaft') ?? 1), sat: +(Q.get('sat') ?? 1.17), sun: +(Q.get('sun') ?? 1.1), wet: +(Q.get('wet') ?? .2), mist: +(Q.get('mist') ?? .7), lod: +(Q.get('lod') ?? 1) }; let frame = 0, prev = null, stats = { gpu: {} };
+const tune = { amb: +(Q.get('amb') ?? .72), bias: +(Q.get('bias') ?? -.75), sky: 1, sunVol: +(Q.get('shaft') ?? 1), sat: +(Q.get('sat') ?? 1.17), sun: +(Q.get('sun') ?? 1), wet: +(Q.get('wet') ?? .2), mist: +(Q.get('mist') ?? .8), lod: +(Q.get('lod') ?? 1) }; let frame = 0, prev = null, stats = { gpu: {} };
 const ts = dev.features.has('timestamp-query') ? { q: dev.createQuerySet({ type: 'timestamp', count: 16 }), r: buf(128, BU.QUERY_RESOLVE | BU.COPY_SRC), m: buf(128, BU.MAP_READ | BU.COPY_DST), busy: false } : null; const TN = ['cull', 'shadow', 'gbuffer', 'ao', 'fog', 'light', 'taa', 'post'];
 const tw = i => ts && !ts.busy ? { timestampWrites: { querySet: ts.q, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {};
 
@@ -294,7 +299,7 @@ function drawScene(p, v, planes, cam, lodK, depthOnly) {
   p.setVertexBuffer(0, VB); p.setIndexBuffer(IB, 'uint16'); drawCar(p, mat, cam, lodK, depthOnly);
   for (const g of glist) { if (!g.n || (depthOnly && !g.sh)) continue; mat(g.mat); p.setBindGroup(2, g.dbg, [g.slot * 256]); for (let l = 0; l < g.nl; l++) { p.setVertexBuffer(1, visBuf[v], (g.vis + l * g.cap) * 4, g.cap * 4); p.drawIndexedIndirect(argBuf[v], (g.arg + l * 5) * 4); } }
 }
-const setView = (v, vp, vpn, pvp, cam, pcam, t, pt) => { const d = new Float32Array(56); d.set(vp); d.set(vpn, 16); d.set(pvp, 32); d.set([...cam, t, ...pcam, pt], 48); dev.queue.writeBuffer(viewU[v].b, 0, d); };
+const setView = (v, vp, vpn, pvp, cam, pcam, t, pt) => { const d = new Float32Array(56); d.set(vp); d.set(vpn, 16); d.set(pvp, 32); d.set([...cam, t, ...pcam, pt], 48); if (!v) dev.queue.writeBuffer(viewU[0].b, 224, close); dev.queue.writeBuffer(viewU[v].b, 0, d); };
 const fsPass = (e, view, P_, bg, x = {}) => { const p = e.beginRenderPass({ colorAttachments: [{ view, loadOp: x.load || 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], ...(x.t || {}) }); p.setPipeline(P_); if (x.blend) p.setBlendConstant([x.blend, x.blend, x.blend, 1]); p.setBindGroup(0, bg); p.draw(3); p.end(); };
 
 function render(dt) {
@@ -315,7 +320,7 @@ function render(dt) {
   tris = calls = 0; { const p = e.beginRenderPass({ colorAttachments: R.gb.map((view, i) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] })), depthStencilAttachment: { view: R.dep, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0 }, ...tw(2) }); drawScene(p, 0, pl, cam, lodK, false); p.end(); }
   fsPass(e, R.ao, Pao.p, R.bAo, { t: tw(3) }); const h = frame & 1;
   { const p = e.beginComputePass(tw(4)); p.setPipeline(Pfog.p.scatter); p.setBindGroup(0, R.bFog[h][0]); p.dispatchWorkgroups(40, 23, 16); p.setPipeline(Pfog.p.integrate); p.setBindGroup(0, R.bFog[h][1]); p.dispatchWorkgroups(20, 12, 1); p.end(); }
-  fsPass(e, R.hdr, Plight.p, R.bLight, { t: tw(5) }); fsPass(e, R.taa[h], Ptaa.p, R.bTaa[h], { t: tw(6) });
+  fsPass(e, R.hdr, Plight.p, R.bLight, { t: tw(5) }); ground.draw(e, R.hdr, R.dep); fsPass(e, R.taa[h], Ptaa.p, R.bTaa[h], { t: tw(6) });
   { const p = e.beginComputePass(); p.setBindGroup(0, R.bExp[h]); p.setPipeline(Pexp.p.hist); p.dispatchWorkgroups(20, 11); p.setPipeline(Pexp.p.solve); p.dispatchWorkgroups(1); p.end(); }
   fsPass(e, R.blo[0], Pdown.p, R.bDown[h]); for (let i = 1; i < 6; i++) fsPass(e, R.blo[i], Pdown.p, R.bD[i - 1]); fsPass(e, R.bas, Pdown.p, R.bBas); for (let i = 5; i > 0; i--) fsPass(e, R.blo[i - 1], Pup.p, R.bU[i], { load: 'load', blend: .5 });
   fsPass(e, R.ldr, Ptone.p, R.bTone[h], { t: tw(7) }); fsPass(e, ctx.getCurrentTexture().createView(), Pleaf.p, R.bLeaf);
@@ -381,6 +386,7 @@ const setView_ = v => { set.seat = v; cut = true; look.yaw = look.pitch = 0; sav
   const c = ui.box(s, 'Suspension'); slider(c, 'Spring Rate', 'spring', .5, 2, .05); slider(c, 'Damping', 'damping', .3, 2.5, .05); slider(c, 'Stay Upright', 'level', 0, 1, .05); slider(c, 'Downforce', 'down', 0, 1, .05);
   const t = ui.box(s, 'Drivetrain'); ui.choice(t, 'Rear', [[0, 'Straight'], [1, 'Auto Steer'], [2, 'Crab']], () => set.rear, v => { set.rear = v; tuneCar(); save(); }); ui.check(t, 'Four-Wheel Drive', () => set.four, v => { set.four = +v; tuneCar(); save(); }); ui.check(t, 'Locked Differentials', () => set.lock, v => { set.lock = +v; tuneCar(); save(); });
   ui.button(ui.row(s), 'Reset Buggy', () => { for (const k of ['power', 'grip', 'steer', 'spring', 'damping', 'level', 'down', 'crawl', 'rear', 'four', 'lock']) set[k] = SETS[k]; tuneCar(); save(); });
+  slider(ui.box(s, 'Ground'), 'Flying Dirt', 'dirt', 0, 3, .1);
   const v = ui.category('view', 'View and Sound'), w = ui.box(v, 'View'); ui.choice(w, 'Camera', VIEWS.map((n, i) => [i, n]), () => set.seat, setView_); ui.slider(w, 'Distance', 4, 14, .5, () => set.far, x => { set.far = x; save(); }, [1, ' m']); slider(w, 'Mouse Sensitivity', 'sens', .1, 3, .05); ui.check(w, 'Invert Vertical Look', () => !set.invert, x => { set.invert = +!x; save(); });
   const n = ui.box(v, 'Sound'); ui.expand(n, '', [[0, 'Dune Buggy'], [1, 'V8']], () => set.voice, x => { set.voice = x; save(); }); slider(n, 'Buggy', 'engine', 0, 1, .05); slider(n, 'Forest', 'forest', 0, 1, .05);
   const go = ui.row(ui.drive); go.classList.add('tall'); ui.button(go, () => auto ? '❚❚  Auto Drive' : '▶  Auto Drive', () => { auto = !auto; gain_ = 0; if (auto) mark = along(0, RN / 2); }, () => auto, 'F'); ui.button(go, '↺  Recover', recover, null, 'R'); $('#open').onclick = () => open(document.body.classList.contains('bare'));
@@ -400,11 +406,11 @@ const lift = e => { const f = fingers.get(e.pointerId); fingers.delete(e.pointer
 // ------------------------------------------------ start
 let now = 0, last = performance.now(), ft = [], slow = 0; const hud = $('#hud'); hud.hidden = !Q.has('stats');
 function tick(t) {
-  requestAnimationFrame(tick); const raw = (t - last) / 1000; last = t; const dt = clamp(raw, .001, .05); if (document.hidden) return; now += dt; const c0 = performance.now(); if (!Q.has('hold')) drive(dt); const c1 = performance.now(); if (window.climb?.eye) { P.cam = climb.eye.cam; P.b = axes(Qyp(climb.eye.yaw, climb.eye.pitch)); P.fov = climb.eye.fov ?? 74; poseCar(); } else { const c = cut; poseCar(); camera(dt); if (c) reset = 1; } if (frame % 3 === 0) voice();
+  requestAnimationFrame(tick); const raw = (t - last) / 1000; last = t; const dt = clamp(raw, .001, .05); if (document.hidden) return; now += dt; const c0 = performance.now(); if (!Q.has('hold')) drive(dt); const c1 = performance.now(); if (window.climb?.eye) { P.cam = climb.eye.cam; P.b = axes(Qyp(climb.eye.yaw, climb.eye.pitch)); P.fov = climb.eye.fov ?? 74; poseCar(); } else { const c = cut; poseCar(); camera(dt); if (c) reset = 1; } readWheels(); if (!Q.has('hold')) ground.tick(dt, now, wheels, car.p, speedV, Qv(car.q, [0, -1, 0]), set.dirt, P.cam); if (frame % 3 === 0) voice();
   try { render(dt); } catch (e) { fail('Rendering error: ' + e.message); }
   ft.push([raw * 1000, performance.now() - c0, c1 - c0]); if (ft.length > 4000) ft.shift(); if (raw < .2 && !Q.has('fixed') && !more.left) { slow = raw > .026 ? slow + raw : Math.max(0, slow - raw * .5); if (slow > 2 && scale > .5) { scale *= .85; slow = 0; } } // a slow graphics card gets fewer pixels
   if (frame % 5 === 0) { const s = Math.abs(car.speed * 3.6).toFixed(0), g = `km/h   ${car.speed < -.6 ? 'R' : 'Gear ' + car.gear}${auto ? '   Auto' : ''}`; if ($('#speed').textContent !== s) $('#speed').textContent = s; if ($('#gear').textContent !== g) $('#gear').textContent = g; }
   if (!hud.hidden && frame % 20 === 0) { const l = ft.slice(-60), a = k => l.reduce((x, y) => x + y[k], 0) / l.length; hud.textContent = `${(1000 / a(0)).toFixed(0)} fps  ${a(0).toFixed(1)} ms  cpu ${a(1).toFixed(1)} physics ${a(2).toFixed(2)}\n${R.w}x${R.h}  static ${(tris / 1e6).toFixed(2)}M / ${calls}\n` + Object.entries(stats.gpu).map(([k, v]) => k + ' ' + v.toFixed(2)).join('  '); }
 }
-open(!matchMedia('(max-width:900px),(max-height:520px)').matches && !Q.has('bare')); ui.refresh(); P.b = axes(car.q); resize(); requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); await new Promise(r => setTimeout(r, 60)); say('', 1); $('#load').hidden = true; document.body.classList.add('on'); canvas.focus({ preventScroll: true }); if (!mobile) sharpen();
-window.climb = { drive, route, P, car, set, tune, stats, errors, ft, keys, look, more, m, movers, statics, trunk, routeAt, yawAt, recover, get mark() { return mark = along(mark, 6); }, get auto() { return auto; }, set auto(a) { auto = a; }, get R() { return R; }, get glist() { return glist; }, get frame() { return frame; }, get ready() { return !more.left && frame > 90; }, place(s, y = 0) { const p = routeAt(s); mark = s; m.place(p[0], p[1], yawAt(s) + y); read(); cut = true; }, reset() { reset = 1; ft.length = 0; }, adapter: adapter.info };
+open(!matchMedia('(max-width:900px),(max-height:520px)').matches && !Q.has('bare')); ui.refresh(); P.b = axes(car.q); resize(); requestAnimationFrame(tick); await dev.queue.onSubmittedWorkDone(); await new Promise(r => setTimeout(r, 60)); say('', 1); $('#load').hidden = true; document.body.classList.add('on'); canvas.focus({ preventScroll: true }); ground.start().catch(e => console.warn('Tracks and dirt did not arrive: ' + e.message)); if (!mobile) sharpen();
+window.climb = { ground, wheels, drive, route, P, car, set, tune, stats, errors, ft, keys, look, more, m, movers, statics, trunk, routeAt, yawAt, recover, get mark() { return mark = along(mark, 6); }, get auto() { return auto; }, set auto(a) { auto = a; }, get R() { return R; }, get glist() { return glist; }, get frame() { return frame; }, get ready() { return !more.left && frame > 90; }, place(s, y = 0) { const p = routeAt(s); mark = s; m.place(p[0], p[1], yawAt(s) + y); read(); cut = true; }, reset() { reset = 1; ft.length = 0; }, adapter: adapter.info };

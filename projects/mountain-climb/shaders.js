@@ -1,6 +1,6 @@
 // WGSL for the forest renderer. World space is Unreal's: centimetres, Z up, left handed.
 export const VIEW = /* wgsl */`
-struct View{vp:mat4x4f,vpn:mat4x4f,pvp:mat4x4f,cam:vec3f,time:f32,pcam:vec3f,ptime:f32};
+struct View{vp:mat4x4f,vpn:mat4x4f,pvp:mat4x4f,cam:vec3f,time:f32,pcam:vec3f,ptime:f32,car:array<vec4f,12>};
 struct Draw{lo:vec4f,ps:vec4f,uv:vec4f};
 struct Inst{p:vec3f,qx:f32,qyzw:vec3f,sx:f32,syz:vec2f,rnd:f32,cull:f32};
 @group(0)@binding(0) var<uniform> view:View;
@@ -45,7 +45,7 @@ struct GB{@location(0) a:vec4f,@location(1) n:vec4f,@location(2) s:vec4f,@locati
   let N=in.nrm;let T=normalize(v.t.xyz-N*dot(N,v.t.xyz)+vec3f(1e-6,0,0));let B=cross(N,T)*v.t.w;let sd=select(-1.,1.,ff);
   let n=${m.wn ? 'normalize(o.n)' : 'normalize(T*o.n.x+B*o.n.y+N*o.n.z)*sd'};
   let c=v.cur.xy/v.cur.z;let p=v.prv.xy/v.prv.z;
-  var g:GB;g.a=vec4f(saturate(o.base),saturate(o.ao));g.n=vec4f(n*.5+.5,${m.foliage ? '1.' : '0.'});
+  var g:GB;g.a=vec4f(saturate(o.base),saturate(o.ao));g.n=vec4f(n*.5+.5,${m.foliage ? '1.' : m.moving ? '.3334' : '0.'});
   g.s=vec4f(sqrt(saturate(o.sss*.5)),saturate(o.rough));g.v=vec4f((c-p)*vec2f(.5,-.5),saturate(o.spec),saturate(o.metal));return g;}
 `;
 }
@@ -113,6 +113,7 @@ fn vpos(px:vec2i)->vec4f{let q=clamp(px,vec2i(0),vec2i(F.res)-1);let d=textureLo
   return vec4f(saturate(1.-o/10.*2.6),P.w,0.,0.);}
 `;
 export const LIGHT = FRAME + LIGHTS + /* wgsl */`
+const SEP=__SEP__;
 @group(0)@binding(1) var g0:texture_2d<f32>;@group(0)@binding(2) var g1:texture_2d<f32>;@group(0)@binding(3) var g2:texture_2d<f32>;@group(0)@binding(4) var g3:texture_2d<f32>;
 @group(0)@binding(5) var depT:texture_depth_2d;@group(0)@binding(6) var aoT:texture_2d<f32>;
 @group(0)@binding(7) var csmT:texture_depth_2d_array;@group(0)@binding(8) var spotT:texture_depth_2d_array;@group(0)@binding(9) var cmp:sampler_comparison;
@@ -163,7 +164,12 @@ fn envB(f0:vec3f,r:f32,nv:f32)->vec3f{let q=r*vec4f(-1.,-.0275,-.572,.022)+vec4f
   // volumetric fog, then analytic height fog behind it
   let dist=min(z,1e6)*length(r);let q=sqrt(saturate((z-4.)/5200.));let f=textureSampleLevel(fogT,lin,vec3f(v.uv,q),0.);
   let hf=exp(-heightFog(r*z,dist,max(5200.*length(r),501.)));col=col*hf+F.fogc.rgb*(1.-hf);
-  col=col*f.a+f.rgb;return vec4f(col,1.);}
+  col=col*f.a+f.rgb;
+  // what overlaps reads as two things: just behind an edge it gets a little darker. The car (.33) neither gets it nor throws it: a dark rim made it look pasted on
+  if(SEP>0.&&abs(textureLoad(g1,px,0).w-.33)>.1){let zc=min(z,2e4);let sr=clamp(34./(zc*F.tanx)*F.res.x*.5,2.5,F.res.x*.013);let a0=rnd*6.2831;var bk=0.;
+    for(var i=0;i<12;i++){let a=a0+f32(i)*2.39996;let q=clamp(px+vec2i(vec2f(cos(a),sin(a))*sr*sqrt((f32(i)+.5)/12.)),vec2i(0),vec2i(F.res)-1);let e=(zc-min(NEAR/max(textureLoad(depT,q,0),1e-7),2e4))/zc;if(e>.05&&abs(textureLoad(g1,q,0).w-.33)>.1){bk+=smoothstep(.05,.22,e);}}
+    col*=(1.-SEP*min(bk/12.*1.5,1.));}
+  return vec4f(col,1.);}
 `;
 export const FOG = FRAME + LIGHTS + /* wgsl */`
 @group(0)@binding(1) var out:texture_storage_3d<rgba16float,write>;@group(0)@binding(2) var hist:texture_3d<f32>;@group(0)@binding(3) var lin:sampler;
@@ -253,7 +259,7 @@ fn grade(c0:vec3f)->vec3f{let l=dot(c0,Y1);let c=max(mix(vec3f(l),c0,vec3f(1.,.8
   let vl=textureLoad(velT,vec2i(v.pos.xy),0).xy*F.mblur;let ml=length(vl);let mv=vl*min(1.,.0065/max(ml,1e-6));var c=vec3f(0.);
   if(length(mv*F.res)>.75){let j=ign(v.pos.xy)-.5;for(var i=0;i<8;i++){c+=textureSampleLevel(img,lin,v.uv+mv*((f32(i)+j+.5)/8.-.5),0.).rgb;}c/=8.;}else{c=textureLoad(img,vec2i(v.pos.xy),0).rgb;}
   c+=textureSampleLevel(blo,lin,v.uv,0.).rgb*.17;c*=E.v;
-  let b=max(dot(textureSampleLevel(bas,lin,v.uv,0.).rgb,vec3f(.3,.59,.11))*E.v,1e-4);if(b>.18){c*=pow(b/.18,.72-1.);}
+  let b=max(dot(textureSampleLevel(bas,lin,v.uv,0.).rgb,vec3f(.3,.59,.11))*E.v,1e-4);c*=pow(b/.18,select(__SHADOW__,__LIGHT__,b>.18)-1.); // near and far areas are pulled towards one brightness, the detail inside them stays
   let as_=F.res.y/F.res.x;let vp=(v.uv*2.-1.)*vec2f(1.,as_)*sqrt(2./(1.+as_*as_))*.7071*.16*2.;let vm=1./(dot(vp,vp)+1.);c*=vm*vm;
   let o=saturate(A2S*film(grade(S2A*c)));return vec4f(select(1.055*pow(o,vec3f(1./2.4))-.055,o*12.92,o<=vec3f(.0031308)),1.);}
 `;
@@ -263,4 +269,39 @@ struct FS{@builtin(position) pos:vec4f,@location(0) uv:vec2f};@vertex fn fsq(@bu
 @fragment fn fs(v:FS)->@location(0) vec4f{let p=vec2i(v.pos.xy);let m1=vec2i(textureDimensions(t))-1;let a=textureLoad(t,p,0).rgb;
   let m=(textureLoad(t,min(p+vec2i(1,0),m1),0).rgb+textureLoad(t,max(p-vec2i(1,0),vec2i(0)),0).rgb+textureLoad(t,min(p+vec2i(0,1),m1),0).rgb+textureLoad(t,max(p-vec2i(0,1),vec2i(0)),0).rgb)*.25;
   let g=saturate(max(m.g-m.b,a.g-a.b)*255./14.)*saturate((max(m.g-m.r,a.g-a.r)*255.+7.)/10.);let k=saturate((abs(a.g-m.g)*255.-5.)/30.);return vec4f(mix(a,m,.54*g*k),1.);}
+`;
+
+export const TRACK = /* wgsl */`
+struct FS{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) k:f32};
+@vertex fn full(@builtin(vertex_index) i:u32)->FS{let p=vec2f(f32((i<<1u)&2u),f32(i&2u));return FS(vec4f(p*vec2f(2.,-2.)+vec2f(-1.,1.),0.,1.),p,1.);}
+@vertex fn strip(@location(0) a:vec4f,@location(1) k:f32)->FS{return FS(vec4f(a.xy*vec2f(2.,-2.)+vec2f(-1.,1.),0.,1.),a.zw,k);}
+@group(0)@binding(0) var t:texture_2d<f32>;@group(0)@binding(1) var s:sampler;
+@fragment fn half(v:FS)->@location(0) vec4f{return textureSampleLevel(t,s,v.uv,0.);}
+@fragment fn clean()->@location(0) vec4f{return vec4f(.5,0.,0.,1.);}
+@fragment fn stamp(v:FS)->@location(0) vec4f{let c=textureSample(t,s,v.uv);return vec4f(c.rgb,c.a*v.k);}
+`;
+export const AIR = FRAME + LIGHTS + /* wgsl */`
+@group(0)@binding(1) var depT:texture_depth_2d;@group(0)@binding(2) var spray:texture_2d<f32>;@group(0)@binding(3) var puff:texture_2d<f32>;@group(0)@binding(4) var smp:sampler;
+@group(0)@binding(7) var csmT:texture_depth_2d_array;@group(0)@binding(8) var spotT:texture_depth_2d_array;@group(0)@binding(9) var cmp:sampler_comparison;
+` + SHADOW + /* wgsl */`
+struct A{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) z:f32,@location(2)@interpolate(flat) c:vec4f,@location(3)@interpolate(flat) h:vec4f,@location(4)@interpolate(flat) kind:f32,@location(5)@interpolate(flat) X:vec3f,@location(6)@interpolate(flat) Y:vec3f,@location(7)@interpolate(flat) Z:vec3f,@location(8)@interpolate(flat) sun:f32};
+fn amb(n:vec3f)->vec3f{return max(vec3f(0.),F.sh[0].xyz+F.sh[1].xyz*n.y+F.sh[2].xyz*n.z+F.sh[3].xyz*n.x)*F.tune.x;}
+@vertex fn vs(@builtin(vertex_index) i:u32,@location(0) a:vec4f,@location(1) b:vec4f,@location(2) c:vec4f,@location(3) h:vec4f)->A{
+  let k=vec2f(f32((0x32u>>i)&1u),f32((0x2cu>>i)&1u))*2.-1.;let rel=a.xyz-F.cam;let Z=-normalize(rel);var X=normalize(cross(vec3f(0.,0.,1.),Z));var Y=cross(Z,X);var o:A;var w=a.w;var l=a.w;
+  if(b.w<.5||(b.w>2.5&&b.w<3.5)){l=max(length(b.xyz),1e-3);Y=b.xyz/l;X=cross(Y,Z);X/=max(length(X),1e-3);l=max(l*sqrt(max(1.-pow(dot(Y,Z),2.),0.)),w);Y=cross(Z,X);if(h.z<.5){X=-X;}}
+  else if(b.w<2.5){if(b.w>1.5){let q=b.xyz;X=normalize(vec3f(cos(q.x)*cos(q.y),sin(q.x)*cos(q.y),sin(q.y)));Y=normalize(cross(vec3f(sin(q.z)*.7,cos(q.z)*.7,.7),X));w*=.55;}}
+  else{let cs=cos(h.y);let sn=sin(h.y);let x=X*cs+Y*sn;Y=Y*cs-X*sn;X=x;}
+  let p=rel+.5*(X*k.x*w+Y*k.y*l);var e=F.vpn*vec4f(p,1.);e=vec4f(e.xy+F.jit*e.w,.5*e.w,e.w);
+  o.pos=e;o.uv=k;o.z=e.w;o.c=c;o.h=h;o.kind=b.w;o.X=X;o.Y=Y;o.Z=select(Z,normalize(cross(X,Y)),b.w>1.5&&b.w<2.5);o.sun=sunShadow(rel,vec3f(0.,0.,1.),max(dot(rel,F.fwd),1.),h.z,select(2,5,b.w>2.5));return o;}
+@fragment fn fs(v:A)->@location(0) vec4f{
+  let d=textureLoad(depT,vec2i(v.pos.xy),0);let gap=NEAR/max(d,1e-7)-v.z;let uv=v.uv;let t=clamp(uv*vec2f(.5,-.5)+.5,vec2f(.01),vec2f(.99));
+  let u0=(t+vec2f(v.h.x%2.,floor(v.h.x*.5)))*.5;let S=textureSampleGrad(spray,smp,u0,dpdx(t)*.5,dpdy(t)*.5);
+  let f=clamp(v.h.x,0.,62.9);let f0=floor(f);let g0=(t+vec2f(f0%8.,floor(f0/8.)))/8.;let g1=(t+vec2f((f0+1.)%8.,floor((f0+1.)/8.)))/8.;let D=mix(textureSampleGrad(puff,smp,g0,dpdx(t)/8.,dpdy(t)/8.),textureSampleGrad(puff,smp,g1,dpdx(t)/8.,dpdy(t)/8.),f-f0);
+  if(gap<0.){discard;}let sun=F.sunc/3.14159*v.sun;var a=v.c.a;var L:vec3f;
+  if(v.kind<.5){if(dot(uv,uv)>1.){discard;}L=sun*(.42+.4*uv.y)+amb(vec3f(0.,0.,1.))*.8;}
+  else if(v.kind<1.5){let r=length(uv);let an=atan2(uv.y,uv.x)+v.h.y;let e=.80+.13*sin(an*3.+v.h.z*40.)+.07*sin(an*7.+v.h.z*90.);if(r>e){discard;}let q=uv/e;let m=vn(uv*2.6+v.h.z*50.)-.5;let n=normalize(v.X*(q.x+m*.8)+v.Y*(q.y-m*.6)+v.Z*sqrt(max(1.-dot(q,q),.02)));L=sun*max(dot(n,F.sun),0.)+amb(n)*(.6+.4*n.z);}
+  else if(v.kind<2.5){let e=pow(max(1.-uv.y*uv.y,0.),.75);if(abs(uv.x)>e){discard;}L=sun*(.25+.75*abs(dot(v.Z,F.sun)))+amb(vec3f(0.,0.,1.))*.8;L*=.75+.35*smoothstep(0.,.12,abs(uv.x));}
+  else if(v.kind<3.5){a=saturate(smoothstep(v.h.y,v.h.y+.95,S.a)*a)*saturate(gap/18.)*smoothstep(60.,260.,v.z);let n=normalize(v.X*uv.x+v.Y*uv.y+v.Z*.8);L=(.45+S.r)*(sun*(.30+.55*max(dot(n,F.sun),0.))*.7+amb(n)*.8);}
+  else{a*=saturate(smoothstep(0.,.55,D.a)*mix(D.a,1.,.35))*saturate(gap/70.)*smoothstep(90.,420.,v.z);let l=vec3f(dot(F.sun,v.X),dot(F.sun,v.Y),dot(F.sun,v.Z));let s=max(l.x,0.)*l.x*D.r+max(-l.x,0.)*-l.x*D.g+l.y*l.y*select(.45,D.b,l.y>0.)+l.z*l.z*.7;L=sun*pow(saturate(s),1.5)*1.25+amb(vec3f(0.,0.,1.))*(.2+.7*D.b);}
+  if(a<.002){discard;}return vec4f(v.c.rgb*L*a,a);}
 `;
