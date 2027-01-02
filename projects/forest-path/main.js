@@ -5,18 +5,18 @@ import { center, Ground, deck, Rng, SEAM, SPAN, between, qmul, rotator } from '.
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search);
 const say = (t, p) => { $('#msg').textContent = t; if (p != null) $('#bar i').style.width = p * 100 + '%'; };
 const fail = t => { $('#load').hidden = false; $('#load').classList.add('err'); $('#msg').textContent = t; throw new Error(t); };
-addEventListener('unhandledrejection', e => { if (!$('#load').hidden) fail('시작하지 못했습니다: ' + (e.reason?.message || e.reason)); });
+addEventListener('unhandledrejection', e => { if (!$('#load').hidden) fail('Could not start: ' + (e.reason?.message || e.reason)); });
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // ------------------------------------------------ device
-if (!navigator.gpu) fail('이 브라우저는 WebGPU를 지원하지 않습니다. 최신 Chrome 또는 Edge로 열어주세요.');
-const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) || fail('WebGPU 그래픽 장치를 찾지 못했습니다. 브라우저의 하드웨어 가속을 켜주세요.');
+if (!navigator.gpu) fail('WebGPU is unavailable. Open this in the latest Chrome or Edge.');
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) || fail('No WebGPU adapter found. Enable hardware acceleration in your browser.');
 const touch = matchMedia('(pointer: coarse)').matches;
 const mobile = touch || !adapter.features.has('texture-compression-bc');
 const lim = adapter.limits, feats = mobile ? [] : ['texture-compression-bc']; if (adapter.features.has('timestamp-query')) feats.push('timestamp-query');
 const dev = await adapter.requestDevice({ requiredFeatures: feats, requiredLimits: { maxBufferSize: Math.min(lim.maxBufferSize, 2 ** 30), maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 2 ** 30) } });
 const errors = []; dev.onuncapturederror = e => { if (errors.length < 20) { errors.push(e.error.message); console.error(e.error.message); } };
-dev.lost.then(i => { if (i.reason !== 'destroyed') fail('그래픽 장치 연결이 끊겼습니다. 새로고침해 주세요. (' + i.message + ')'); });
+dev.lost.then(i => { if (i.reason !== 'destroyed') fail('Graphics device disconnected. Reload the page. (' + i.message + ')'); });
 const canvas = $('canvas'), ctx = canvas.getContext('webgpu'), fmt = navigator.gpu.getPreferredCanvasFormat();
 ctx.configure({ device: dev, format: fmt, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
 const BU = GPUBufferUsage, TU = GPUTextureUsage;
@@ -28,8 +28,8 @@ const upload = (data, usage) => { const b = buf(data.byteLength, usage | BU.COPY
 const pack = await fetch('data/pack.json').then(r => r.ok ? r.json() : null), mo = pack && (await import('./meshopt.js')).MeshoptDecoder; await mo?.ready;
 let got = 0; const total = pack?.first || 502e6;
 async function bin(url, late) { // late: arrives while the scene is running, so no progress and no fatal error
-  const r = await fetch('data/' + url + (pack ? '.gz' : '')); if (!r.ok) { if (late) throw new Error(url + ' ' + r.status); fail('파일을 읽지 못했습니다: ' + url); }
-  const count = new TransformStream({ transform(v, k) { if (!late) { got += v.length; say('숲을 불러오는 중', Math.min(.8, got / total * .8)); } k.enqueue(v); } }), body = r.body.pipeThrough(count);
+  const r = await fetch('data/' + url + (pack ? '.gz' : '')); if (!r.ok) { if (late) throw new Error(url + ' ' + r.status); fail('Could not load file: ' + url); }
+  const count = new TransformStream({ transform(v, k) { if (!late) { got += v.length; say('Loading the forest', Math.min(.8, got / total * .8)); } k.enqueue(v); } }), body = r.body.pipeThrough(count);
   return new Response(pack ? body.pipeThrough(new DecompressionStream('gzip')) : body).arrayBuffer();
 }
 const js = async u => (await fetch('data/' + u)).json();
@@ -140,7 +140,7 @@ if (pack) { // small mips of every texture in one file
   const q = [...new Set([...usedMats].flatMap(m => mats[m].tex))];
   await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const n = q.pop(), b = await bin(`tex/${n}.bin`), h = new Uint32Array(b, 0, 4), t = newTex(...h); for (const _ of putMips(t, b, 16, h, 0, h[2])); textures[n] = t.createView(); } }));
 }
-say('셰이더를 준비하는 중', .82); await pipes; if (errors.length) fail('셰이더 오류: ' + errors[0]);
+say('Preparing shaders', .82); await pipes; if (errors.length) fail('Shader error: ' + errors[0]);
 const bindMat = m => { m.bg = dev.createBindGroup({ layout: m.L1, entries: [{ binding: 0, resource: smpA }, ...m.tex.map((t, i) => ({ binding: i + 1, resource: textures[t] }))] }); }; for (const n in M) bindMat(M[n]);
 // the rest of the packed build, after the first picture: a few ms of uploads at a time
 const more = { left: pack ? pack.geo - 1 + Object.keys(small).length : 0 };
@@ -149,7 +149,7 @@ async function sharpen() {
   let t0 = performance.now(); const slow = async it => { for (const _ of it) if (performance.now() - t0 > 3) { await new Promise(r => setTimeout(r, 12)); t0 = performance.now(); } };
   const geom = async () => { const f = i => { const p = i < pack.geo ? get('geo.' + i) : null; p?.catch(() => {}); return p; }; let a = f(1), b = f(2); for (let i = 1; i < pack.geo; i++) { await slow(putGeo(await a)); more.left--; a = b; b = f(i + 2); } for (const l of lights) if (l.done && !spotQ.includes(l)) spotQ.push(l); }; // cached lamp shadows once more, with the full geometry
   const q = pack.tex.filter(n => small[n]), texs = async () => { while (q.length) { const n = q.shift(), { h, t: old, b: sb } = small[n], b = await get(`tex/${n}.bin`), t = newTex(...h); await slow(putMips(t, b, 0, h, 0, h[4])); await slow(putMips(t, sb, 0, h, h[4], h[2])); textures[n] = t.createView(); for (const k in M) if (M[k].tex.includes(n)) bindMat(M[k]); delete small[n]; more.left--; dev.queue.onSubmittedWorkDone().then(() => old.destroy()); } };
-  for (const r of await Promise.allSettled([geom(), texs(), texs(), texs()])) if (r.reason) console.warn('일부 세부 파일을 받지 못했습니다: ' + r.reason.message);
+  for (const r of await Promise.allSettled([geom(), texs(), texs(), texs()])) if (r.reason) console.warn('Some detail assets could not be loaded: ' + r.reason.message);
 }
 
 // ------------------------------------------------ scene storage
@@ -219,7 +219,7 @@ let cellAt = 1e9;
 
 // ------------------------------------------------ streaming
 const tiles = new Map(), flights = new Map(); let pending = null, queue = [];
-worker.onerror = e => fail('배치 생성 오류: ' + e.message);
+worker.onerror = e => fail('Placement error: ' + e.message);
 const request = i => { pending = i; worker.postMessage({ index: i }); };
 function* install(o) { // spread uploads over frames
   const t = { inst: [], st: [], lights: [] }; tiles.set(o.index, t); if (o.flight) flights.set(o.index, o.flight);
@@ -449,12 +449,12 @@ function render(dt) {
 }
 
 // ------------------------------------------------ start
-for (let i = 0; i < need.length; i++) { say('길과 나무를 심는 중', .84 + .15 * i / need.length); if (!early.length) await new Promise(r => wake = r); for (const _ of install(early.shift())); }
+for (let i = 0; i < need.length; i++) { say('Building trails and planting trees', .84 + .15 * i / need.length); if (!early.length) await new Promise(r => wake = r); for (const _ of install(early.shift())); }
 worker.onmessage = ({ data: o }) => { pending = null; queue.push(o); };
 initLitter(); let last = performance.now(), ft = []; const hud = $('#hud'); hud.hidden = !Q.has('stats');
 function tick(t) {
   requestAnimationFrame(tick); const raw = (t - last) / 1000; last = t; const dt = clamp(raw, .001, .05); if (document.hidden) return;
-  if (!menu) { now += dt; P.fov += (P.tfov - P.fov) * (1 - Math.exp(-16 * dt)); walk(dt); } stream(); const c0 = performance.now(); try { render(dt); } catch (e) { fail('렌더링 오류: ' + e.message); }
+  if (!menu) { now += dt; P.fov += (P.tfov - P.fov) * (1 - Math.exp(-16 * dt)); walk(dt); } stream(); const c0 = performance.now(); try { render(dt); } catch (e) { fail('Rendering error: ' + e.message); }
   ft.push([raw * 1000, performance.now() - c0]); if (ft.length > 4000) ft.shift();
   if (!hud.hidden && frame % 20 === 0) { const l = ft.slice(-60), f = l.reduce((a, x) => a + x[0], 0) / l.length; hud.textContent = `${(1000 / f).toFixed(0)} fps  ${f.toFixed(1)} ms  cpu ${(l.reduce((a, x) => a + x[1], 0) / l.length).toFixed(1)}\n${R.w}x${R.h}  static ${(tris / 1e6).toFixed(2)}M / ${calls}\nx ${P.x.toFixed(0)} y ${P.y.toFixed(0)} z ${P.z.toFixed(0)}  tiles ${tiles.size}\n` + Object.entries(stats.gpu).map(([k, v]) => k + ' ' + v.toFixed(2)).join('  '); }
 }
