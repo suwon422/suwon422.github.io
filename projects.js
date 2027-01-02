@@ -13,6 +13,7 @@ const TOPICS = [
   { name: '숲', color: '#17402c' },
   { name: '서스펜션', color: '#1d3a57' },
   { name: '오프로드', color: '#8f4524' },
+  { name: '트랙', color: '#43464d' },
 ]
 
 // 작품을 넣으면 그 주제 아래에 하나씩 나온다. 위에 적은 작품이 먼저 나온다.
@@ -129,5 +130,16 @@ const PROJECTS = [
     thumb: 'thumbs/mountain-climb.jpg',
     color: '#4b5d2a',
     play: 'projects/mountain-climb/',
+  },
+  {
+    id: 'track-lab',
+    topic: '트랙',
+    title: '트랙 실험장',
+    kind: '운전하는 3D 실험장',
+    date: '2027.01',
+    summary: '전차 궤도 서스펜션 13종을 골라 몰아 봅니다. 토션바부터 판스프링, 크리스티, 유기압까지 실제 연결 구조대로 움직이고 스프링과 댐퍼, 스프로킷과 아이들러 위치를 바꿀 수 있습니다.',
+    thumb: 'thumbs/track-lab.jpg',
+    color: '#43464d',
+    play: 'projects/track-lab/',
   },
 ]

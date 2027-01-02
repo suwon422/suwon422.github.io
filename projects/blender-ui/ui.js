@@ -25,6 +25,13 @@ export function sidebar(root, title) {
       const draw = () => { i.value = get(); o.textContent = (+get()).toFixed(digits) + unit; l.style.setProperty('--k', (get() - lo) / (hi - lo) * 100 + '%'); };
       i.oninput = () => { set(+i.value); draw(); }; i.onchange = () => done?.(); i.onpointerup = () => i.blur(); sync.push(draw);
     },
+    // a whole number that is typed: click it, type, Enter. Arrow up and down step it, Escape leaves it as it was. Only a lowest value
+    number(to, label, lo, get, set, tip = '') {
+      const l = el('label', 'num typed'), i = el('input'); l.title = tip; l.append(el('span', '', label), i); Object.assign(i, { type: 'text', inputMode: 'numeric', autocomplete: 'off', spellcheck: false }); to.append(l); let live = false;
+      const draw = () => { if (!live) i.value = get(); }, put = v => { if (Number.isFinite(v) && (v = Math.max(lo, Math.round(v))) !== get()) { set(v); refresh(); } };
+      i.onfocus = () => { live = true; i.select(); }; i.onblur = () => { live = false; if (i.value.trim()) put(+i.value); draw(); };
+      i.onkeydown = e => { const d = { ArrowUp: 1, ArrowDown: -1 }[e.code]; if (e.key === 'Enter') i.blur(); else if (e.key === 'Escape') { i.value = get(); i.blur(); } else if (d) { e.preventDefault(); put((+i.value || 0) + d); i.value = get(); i.select(); } }; sync.push(draw);
+    },
     // items: [value, name, tip]
     choice(to, label, items, get, set) {
       const s = el('select'); s.ariaLabel = label; for (const [v, n, tip] of items) { const o = new Option(n, v); o.title = tip ?? ''; s.append(o); }
@@ -37,5 +44,5 @@ export function sidebar(root, title) {
 // true when the page must leave this key to a focused control; a driving key takes the focus away instead
 export function keyTaken(e) {
   const a = document.activeElement, s = a?.closest?.('select'); if (a?.type === 'range') return /^(Arrow|Home|End|Page)/.test(e.code);
-  if (!s) return false; if (/^(Arrow|Enter|Escape|Space|Home|End|Page)/.test(e.code)) return true; a.blur(); s.blur(); return false;
+  if (a?.type === 'text') return true; if (!s) return false; if (/^(Arrow|Enter|Escape|Space|Home|End|Page)/.test(e.code)) return true; a.blur(); s.blur(); return false;
 }
